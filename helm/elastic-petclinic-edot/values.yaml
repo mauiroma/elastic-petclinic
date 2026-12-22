@@ -7,7 +7,7 @@ environment: demo
 frontend:
   image:                                    # static-only Angular image (see angular/Dockerfile)
     repository: mauiroma/elastic-petclinic-angular-envoy
-    tag: v2
+    tag: v3
   envoy:
     image: envoyproxy/envoy:v1.39.6
   service:
@@ -70,4 +70,4 @@ loadgen:
 billing:
   image:
     repository: mauiroma/elastic-petclinic-billing-python
-    tag: v1
+    tag: v3
