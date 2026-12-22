@@ -1,0 +1,35 @@
+import {ChangeDetectorRef, Component, EventEmitter, OnInit, Output} from '@angular/core';
+import {PetType} from '../pettype';
+import {PetTypeService} from '../pettype.service';
+
+@Component({
+  selector: 'app-pettype-add',
+  standalone: false,
+  templateUrl: './pettype-add.component.html',
+  styleUrls: ['./pettype-add.component.css']
+})
+export class PettypeAddComponent implements OnInit {
+  pettype: PetType;
+  errorMessage: string;
+  @Output() newPetType = new EventEmitter<PetType>();
+
+  constructor(private pettypeService: PetTypeService, private cdr: ChangeDetectorRef) {
+    this.pettype = {} as PetType;
+  }
+
+  ngOnInit() {
+  }
+
+  onSubmit(pettype: PetType) {
+    pettype.id = null;
+    this.pettypeService.addPetType(pettype).subscribe(
+      newPettype => {
+        this.pettype = newPettype;
+        this.cdr.detectChanges();
+        this.newPetType.emit(this.pettype);
+      },
+      error => { this.errorMessage = error as any; this.cdr.detectChanges(); }
+    );
+  }
+
+}

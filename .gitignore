@@ -1,0 +1,74 @@
+# ============================================================
+# Claude Code
+# ============================================================
+.claude/
+.mcp.json
+
+# ============================================================
+# System files
+# ============================================================
+.DS_Store
+Thumbs.db
+
+# ============================================================
+# IDEs and editors
+# ============================================================
+.idea/
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+*.iml
+
+# VSCode
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# ============================================================
+# Java / Maven (rest-spring)
+# ============================================================
+target/
+generated/
+.java-version
+.tool-versions
+.factorypath
+springboot-petclinic-client/
+springboot-petclinic-server/
+src/test/postman/reports/
+
+# ============================================================
+# Angular / Node (angular)
+# ============================================================
+node_modules/
+dist/
+tmp/
+out-tsc/
+.angular/
+.sass-cache/
+connect.lock
+coverage/
+libpeerconnection.log
+npm-debug.log
+testem.log
+typings/
+e2e/*.js
+e2e/*.map
+
+# ============================================================
+# .NET (visits-dotnet)
+# ============================================================
+bin/
+obj/
+*.user
+
+# ============================================================
+# Python (billing-python)
+# ============================================================
+__pycache__/
+*.pyc
+.venv/

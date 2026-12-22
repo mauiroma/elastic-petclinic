@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: billing
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: billing
+spec:
+  selector:
+    app: billing
+  ports:
+    - port: 80
+      targetPort: 8080
+  type: ClusterIP

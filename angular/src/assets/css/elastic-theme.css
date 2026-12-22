@@ -1,0 +1,145 @@
+/*
+ * Elastic look & feel for the petclinic demo (Bold Minimalism): white canvas, Elastic Blue for actions,
+ * short Light Teal accent bars under titles, Inter typography. Loaded after petclinic.css, it only
+ * overrides colors/typography, the page structure is untouched.
+ */
+:root {
+  --elastic-blue: #0B64DD;
+  --elastic-blue-dark: #0A55BD;
+  --light-teal: #48EFCF;
+  --light-poppy: #FF957D;
+  --pink: #F04E98;
+  --yellow: #FEC514;
+  --dark-ink: #1C1E23;
+  --ink: #343741;
+  --light-grey: #F5F7FA;
+  --border: #D3DAE6;
+}
+
+body {
+  font-family: 'Inter', -apple-system, 'Segoe UI', Arial, sans-serif;
+  color: var(--ink);
+  background-color: #fff;
+  border-top: 0;
+}
+
+h1, h2, h3, h4, h5, h6, label, th { font-family: 'Inter', -apple-system, 'Segoe UI', Arial, sans-serif; color: var(--dark-ink); }
+h1, h2 { font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: 28px; margin-bottom: 24px; }
+/* signature Elastic accent: short teal bar under every title */
+h2::after, h1.title::after {
+  content: '';
+  display: block;
+  width: 56px;
+  height: 3px;
+  margin-top: 10px;
+  background: var(--light-teal);
+}
+h1.title { text-align: center; }
+h1.title::after { margin-left: auto; margin-right: auto; }
+
+a { color: var(--elastic-blue); }
+a:hover, a:focus { color: var(--elastic-blue-dark); }
+
+/* ---------- navbar: white, quiet, blue on hover/active ---------- */
+.navbar, .navbar-default {
+  background-color: #fff;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+  margin-bottom: 0;
+}
+.navbar-default .navbar-nav > li > a {
+  color: var(--dark-ink);
+  font-weight: 500;
+  text-transform: none;
+  font-size: 15px;
+  border-bottom: 3px solid transparent;
+}
+.navbar-default .navbar-nav > li > a:hover,
+.navbar-default .navbar-nav > li > a:focus,
+.navbar-default .navbar-nav > .open > a,
+.navbar-default .navbar-nav > .open > a:hover,
+.navbar-default .navbar-nav > .open > a:focus,
+.navbar-default .navbar-nav > .active > a,
+.navbar-default .navbar-nav > .active > a:hover {
+  color: var(--elastic-blue);
+  background-color: transparent;
+  border-bottom-color: var(--light-teal);
+}
+.dropdown-menu {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 6px 16px rgba(28, 30, 35, 0.12);
+}
+.navbar-default .navbar-nav .open .dropdown-menu > li > a,
+.dropdown-menu > li > a {
+  color: var(--dark-ink);
+  background-color: #fff;
+}
+.dropdown-menu > li > a:hover,
+.dropdown-menu > li > a:focus,
+.navbar-default .navbar-nav .open .dropdown-menu > li > a:hover {
+  color: var(--elastic-blue);
+  background-color: var(--light-grey);
+}
+
+/* ---------- buttons ---------- */
+.btn { border-radius: 6px; font-weight: 600; font-family: 'Inter', -apple-system, 'Segoe UI', Arial, sans-serif; text-transform: none; }
+.btn-default {
+  color: var(--elastic-blue);
+  background-color: #fff;
+  border: 1px solid var(--elastic-blue);
+}
+.btn-default:hover, .btn-default:focus, .btn-default:active {
+  color: #fff;
+  background-color: var(--elastic-blue);
+  border-color: var(--elastic-blue);
+}
+.btn-primary, .btn-info {
+  color: #fff;
+  background-color: var(--elastic-blue);
+  border: 1px solid var(--elastic-blue);
+}
+.btn-primary:hover, .btn-info:hover, .btn-primary:focus, .btn-info:focus {
+  color: #fff;
+  background-color: var(--elastic-blue-dark);
+  border-color: var(--elastic-blue-dark);
+}
+.btn-danger {
+  color: #fff;
+  background-color: #D6336C;
+  border: 1px solid #D6336C;
+}
+
+/* ---------- forms ---------- */
+.form-control {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: none;
+  color: var(--dark-ink);
+  background-color: #fff;
+}
+.form-control:focus {
+  border-color: var(--elastic-blue);
+  box-shadow: 0 0 0 3px rgba(11, 100, 221, 0.18);
+}
+.control-label { font-weight: 600; }
+.has-error .form-control, .has-error .help-block { border-color: var(--pink); color: #B3125E; }
+
+/* ---------- tables: light grey header, calm rows ---------- */
+.table > thead > tr > th {
+  background-color: var(--light-grey) !important;
+  color: var(--dark-ink);
+  font-weight: 600;
+  border-bottom: 2px solid var(--elastic-blue);
+}
+.table > tbody > tr > td, .table > tbody > tr > th { border-top: 1px solid #E9EDF3; }
+.table-striped > tbody > tr:nth-of-type(odd) > td { background-color: #fff !important; }
+.table-striped > tbody > tr:nth-of-type(even) > td { background-color: var(--light-grey) !important; }
+.table-bordered th, .table-bordered td { border-color: #E9EDF3 !important; }
+
+/* ---------- misc ---------- */
+.container.xd-container { padding-top: 16px; }
+.alert-danger { color: #8A0F45; background-color: #FDE7F1; border-color: #F8B5D3; }
+hr { border-top-color: var(--border); }

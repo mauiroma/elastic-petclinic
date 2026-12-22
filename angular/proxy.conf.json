@@ -1,0 +1,11 @@
+{
+  "/otel": {
+    "target": "http://localhost:4318",
+    "secure": false,
+    "pathRewrite": {
+      "^/otel": ""
+    },
+    "changeOrigin": true,
+    "logLevel": "debug"
+  }
+}

@@ -1,0 +1,175 @@
+{{- $restHost := .Values.frontend.restHost | default (printf "rest.%s.svc.cluster.local" .Values.namespace) }}
+{{- $collector := .Values.frontend.otelCollectorHost }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: frontend
+data:
+  envoy.yaml: |
+    admin:
+      address:
+        socket_address: { address: 127.0.0.1, port_value: 9901 }
+
+    static_resources:
+      listeners:
+        - name: ingress
+          address:
+            socket_address: { address: 0.0.0.0, port_value: 8080 }
+          filter_chains:
+            - filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: ingress
+                    use_remote_address: true
+                    generate_request_id: true
+                    access_log:
+                      - name: envoy.access_loggers.stdout
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                    # W3C traceparent from the browser RUM is continued; an upstream (CLIENT) span is
+                    # created for every proxied request so that the service map can draw the edge.
+                    tracing:
+                      spawn_upstream_span: true
+                      provider:
+                        name: envoy.tracers.opentelemetry
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.config.trace.v3.OpenTelemetryConfig
+                          service_name: {{ .Values.frontend.envoyServiceName | default "petclinic.frontend-proxy" | quote }}
+                          grpc_service:
+                            envoy_grpc: { cluster_name: otel_grpc }
+                            timeout: 1s
+                          resource_detectors:
+                            - name: envoy.tracers.opentelemetry.resource_detectors.environment
+                              typed_config:
+                                "@type": type.googleapis.com/envoy.extensions.tracers.opentelemetry.resource_detectors.v3.EnvironmentResourceDetectorConfig
+                    route_config:
+                      name: local
+                      virtual_hosts:
+                        - name: all
+                          domains: ["*"]
+                          routes:
+                            # Browser RUM telemetry -> EDOT collector (OTLP HTTP). Not traced.
+                            - match: { prefix: "/otel/" }
+                              route: { cluster: otel_http, prefix_rewrite: "/" }
+                              tracing:
+                                overall_sampling: { numerator: 0, denominator: HUNDRED }
+                            # Visits microservice (.NET): /visits and /owners/{id}/pets/{id}/visits (traced)
+                            - match: { prefix: "/petclinic/api/visits" }
+                              route: { cluster: visits }
+                              tracing:
+                                custom_tags:
+                                  - tag: peer.service
+                                    literal: { value: {{ .Values.visits.serviceName | default "petclinic.visits" | quote }} }
+                            - match:
+                                safe_regex:
+                                  regex: "^/petclinic/api/owners/[0-9]+/pets/[0-9]+/visits.*"
+                              route: { cluster: visits }
+                              tracing:
+                                custom_tags:
+                                  - tag: peer.service
+                                    literal: { value: {{ .Values.visits.serviceName | default "petclinic.visits" | quote }} }
+                            # Invoices -> billing service (traced)
+                            - match: { prefix: "/petclinic/api/invoices" }
+                              route: { cluster: billing }
+                              tracing:
+                                custom_tags:
+                                  - tag: peer.service
+                                    literal: { value: {{ .Values.billing.serviceName | default "petclinic.billing" | quote }} }
+                            # REST API and actuator -> rest service (traced)
+                            - match: { prefix: "/petclinic/api/" }
+                              route: { cluster: rest }
+                              tracing:
+                                custom_tags:
+                                  - tag: peer.service
+                                    literal: { value: {{ .Values.rest.serviceName | default "petclinic.rest" | quote }} }
+                            - match: { prefix: "/petclinic/actuator/" }
+                              route: { cluster: rest }
+                              tracing:
+                                custom_tags:
+                                  - tag: peer.service
+                                    literal: { value: {{ .Values.rest.serviceName | default "petclinic.rest" | quote }} }
+                            # Everything else (SPA static files) -> static container. Not traced.
+                            - match: { prefix: "/" }
+                              route: { cluster: static }
+                              tracing:
+                                overall_sampling: { numerator: 0, denominator: HUNDRED }
+                    http_filters:
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+      clusters:
+        - name: static
+          type: STATIC
+          connect_timeout: 1s
+          load_assignment:
+            cluster_name: static
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: { address: 127.0.0.1, port_value: 8081 }
+        - name: rest
+          type: STRICT_DNS
+          dns_lookup_family: V4_ONLY
+          connect_timeout: 2s
+          load_assignment:
+            cluster_name: rest
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: { address: {{ $restHost | quote }}, port_value: {{ .Values.frontend.restPort | default 80 }} }
+        - name: visits
+          type: STRICT_DNS
+          dns_lookup_family: V4_ONLY
+          connect_timeout: 2s
+          load_assignment:
+            cluster_name: visits
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: { address: {{ printf "visits.%s.svc.cluster.local" .Values.namespace | quote }}, port_value: 80 }
+        - name: billing
+          type: STRICT_DNS
+          dns_lookup_family: V4_ONLY
+          connect_timeout: 2s
+          load_assignment:
+            cluster_name: billing
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: { address: {{ printf "billing.%s.svc.cluster.local" .Values.namespace | quote }}, port_value: 80 }
+        - name: otel_http
+          type: STRICT_DNS
+          dns_lookup_family: V4_ONLY
+          connect_timeout: 2s
+          load_assignment:
+            cluster_name: otel_http
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: { address: {{ $collector | quote }}, port_value: 4318 }
+        - name: otel_grpc
+          type: STRICT_DNS
+          dns_lookup_family: V4_ONLY
+          connect_timeout: 2s
+          typed_extension_protocol_options:
+            envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+              "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+              explicit_http_config:
+                http2_protocol_options: {}
+          load_assignment:
+            cluster_name: otel_grpc
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: { address: {{ $collector | quote }}, port_value: 4317 }

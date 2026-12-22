@@ -1,0 +1,73 @@
+namespace: petclinic
+
+environment: demo
+
+# Frontend: Angular SPA behind Envoy (routing, proxying, tracing).
+# Pod = envoy container + static-only nginx container.
+frontend:
+  image:                                    # static-only Angular image (see angular/Dockerfile)
+    repository: mauiroma/elastic-petclinic-angular-envoy
+    tag: v2
+  envoy:
+    image: envoyproxy/envoy:v1.39.6
+  service:
+    type: NodePort
+    nodePort: 30081                         # used only when type is NodePort (30000-32767)
+  # EDOT collector reached by Envoy (OTLP gRPC :4317, OTLP HTTP :4318 for browser RUM via /otel/)
+  otelCollectorHost: opentelemetry-kube-stack-daemon-collector.opentelemetry-operator-system.svc.cluster.local
+
+rest:
+  database:
+    type: h2                                  # h2 (in-memory, default) | mysql
+  image:
+    repository: mauiroma/elastic-petclinic-rest-spring
+    tag: v2
+
+# MySQL, used only when rest.database.type=mysql. No image rebuild needed: the REST image
+# already ships the MySQL driver and profile.
+mysql:
+  deploy: true              # true = run MySQL in the cluster; false = use an existing server (set `url`)
+  url: ""                   # JDBC url. Empty = jdbc:mysql://mysql.<namespace>.svc.cluster.local:3306/petclinic
+  password: petclinic       # demo default: change it (and see README before changing it on a running DB)
+  image: mysql:8.4
+  storage: 1Gi              # PVC size (in-cluster only)
+
+# Visits microservice (.NET) + its Redis store. The Angular app calls /petclinic/api/visits/** and Envoy routes it here.
+visits:
+  dotnetRuntime: ""                            # "" = linux-x64 (glibc); use linux-arm64 on arm64 nodes, linux-musl-x64 for Alpine images
+  seedData: true                               # load a few demo visits when Redis is empty
+  image:
+    repository: mauiroma/elastic-petclinic-visits-dotnet
+    tag: v2
+
+redis:
+  image: redis:7-alpine
+  storage: 1Gi                                 # PVC for the append-only file
+
+# Kafka: single-node (KRaft) broker. Visits publishes "visit created" events, visit-notification consumes them.
+kafka:
+  image: apache/kafka:3.9.1
+  topic: visits.created
+  storage: 2Gi                                 # PVC for the log directory
+
+# Go service: reads the events and "notifies" the veterinarian (for now: a log line)
+notification:
+  image:
+    repository: mauiroma/elastic-petclinic-visit-notification-go
+    tag: v2
+
+# Locust load generator: synthetic traffic through the frontend (Envoy), so traces/logs/service map are always populated
+loadgen:
+  enabled: true
+  users: 3                                     # simultaneous virtual users
+  errorWeight: 1                               # weight of the on-purpose 500 task (0 = never)
+  webUi: false                                 # true = Locust UI on port 8089 (kubectl port-forward deploy/loadgen 8089 -n petclinic)
+  image:
+    repository: mauiroma/elastic-petclinic-loadgen-locust
+    tag: v2
+
+# Python service: invoices for the visits (consumes the Kafka events, stores in Redis, REST API under /petclinic/api/invoices)
+billing:
+  image:
+    repository: mauiroma/elastic-petclinic-billing-python
+    tag: v1

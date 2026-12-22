@@ -1,0 +1,111 @@
+/*
+ *
+ *  * Copyright 2016-2017 the original author or authors.
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *      http://www.apache.org/licenses/LICENSE-2.0
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *
+ */
+ body {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.main-wrapper {
+  flex: 1;
+}
+
+.content-wrapper {
+  min-height: calc(100% - 6.5rem);
+}
+
+.footer-wrapper {
+  background-color: #F5F7FA;
+  border-top: 1px solid #D3DAE6;
+  text-align: center;
+  position: fixed;
+  bottom: 0;
+  width: 100%;
+  height: 6.5rem;
+  padding-top: 0.6rem;
+}
+
+@media screen and (max-width: 768px) {
+  .content-wrapper {
+    margin-bottom: calc(6.5rem - 30px);
+
+  }
+}
+
+/* "instrumented by Elastic" badge, top-left corner of the navbar */
+.elastic-badge {
+  float: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 25px 0 0;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: #343741;
+  text-decoration: none;
+  background: #F5F7FA;
+  border: 1px solid #D3DAE6;
+  border-radius: 6px;
+}
+
+.elastic-badge:hover {
+  color: #343741;
+  text-decoration: none;
+  border-color: #0B64DD;
+}
+
+/* Technology logos in the footer */
+.tech-label {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #69707D;
+  margin-bottom: 6px;
+}
+
+.tech-logos {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+}
+
+.tech-logos a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #343741;
+  text-decoration: none;
+  opacity: 0.9;
+}
+
+.tech-logos a:hover {
+  opacity: 1;
+  text-decoration: none;
+}
+
+.tech-logos img {
+  height: 34px;
+  width: auto;
+  max-width: 48px;
+}

@@ -1,0 +1,69 @@
+# visit-notification (Go): consumes the "visit created" events from Kafka and notifies the vet (log line).
+# No Service: nothing calls it, it only reads from Kafka and calls the REST API for pet/vet names.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: visit-notification
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: visit-notification
+    chart: "{{ .Chart.Name }}-{{ .Chart.Version }}"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: visit-notification
+  template:
+    metadata:
+      labels:
+        app: visit-notification
+    spec:
+      initContainers:
+        - name: wait-for-kafka
+          image: busybox:1.37
+          command: ["sh", "-c", "until nc -z kafka 9092; do echo waiting for kafka; sleep 2; done"]
+      containers:
+        - name: visit-notification
+          image: "{{ .Values.notification.image.repository }}:{{ .Values.notification.image.tag }}"
+          imagePullPolicy: {{ .Values.notification.image.pullPolicy | default "Always" }}
+          ports:
+            - containerPort: 8080
+          env:
+            - name: KAFKA_BROKERS
+              value: "kafka:9092"
+            - name: KAFKA_TOPIC
+              value: {{ .Values.kafka.topic | quote }}
+            - name: REST_URL
+              value: "http://rest"
+            - name: LOG_LEVEL
+              value: {{ .Values.notification.logLevel | default "debug" | quote }}
+            # OpenTelemetry Go SDK: standard OTLP settings, sent to the EDOT collector
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.notification.serviceName | default "petclinic.visit-notification" | quote }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://{{ .Values.frontend.otelCollectorHost }}:4317"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            - name: OTEL_EXPORTER_OTLP_INSECURE
+              value: "true"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "deployment.environment={{ .Values.environment }}"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            requests:
+              memory: "32Mi"
+              cpu: "20m"
+            limits:
+              memory: "128Mi"
+              cpu: "200m"

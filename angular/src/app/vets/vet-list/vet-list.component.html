@@ -1,0 +1,83 @@
+<!--
+  ~ /*
+  ~  * Copyright 2016-2017 the original author or authors.
+  ~  *
+  ~  * Licensed under the Apache License, Version 2.0 (the "License");
+  ~  * you may not use this file except in compliance with the License.
+  ~  * You may obtain a copy of the License at
+  ~  *
+  ~  *      http://www.apache.org/licenses/LICENSE-2.0
+  ~  *
+  ~  * Unless required by applicable law or agreed to in writing, software
+  ~  * distributed under the License is distributed on an "AS IS" BASIS,
+  ~  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~  * See the License for the specific language governing permissions and
+  ~  * limitations under the License.
+  ~  */
+  -->
+
+<div class="container-fluid">
+  <div class="container xd-container">
+
+    <h2>Veterinarians</h2>
+
+    <table id="vets" class="table table-striped">
+      <thead>
+      <tr>
+        <th>Name</th>
+        <th>Specialties</th>
+        <th>Upcoming visits</th>
+        <th></th>
+        <th></th>
+      </tr>
+      </thead>
+      <tbody>
+      <ng-container *ngFor="let vet of vets">
+      <tr>
+        <td>
+          {{ vet.firstName }} {{ vet.lastName }}
+        </td>
+        <td>
+          <div *ngFor="let spec of vet.specialties">
+            {{ spec.name }}
+          </div>
+        </td>
+        <td>
+          <button *ngIf="upcomingCount.get(vet.id)" class="btn btn-info btn-sm" (click)="toggleVisits(vet)">
+            {{ upcomingCount.get(vet.id) }} visit(s) {{ selectedVet?.id === vet.id ? '▲' : '▼' }}
+          </button>
+          <span *ngIf="!upcomingCount.get(vet.id)" class="text-muted">none</span>
+        </td>
+        <td>
+          <button class="btn btn-default" (click)="editVet(vet)">Edit Vet</button>
+          <button class="btn btn-default" (click)="deleteVet(vet)">Delete Vet</button>
+        </td>
+      </tr>
+      <tr *ngIf="selectedVet?.id === vet.id">
+        <td colspan="4">
+          <b>Upcoming visits of {{ vet.firstName }} {{ vet.lastName }}</b>
+          <span *ngIf="loadingVisits"> loading...</span>
+          <table class="table table-condensed" *ngIf="!loadingVisits">
+            <thead>
+            <tr><th>Date</th><th>Pet</th><th>Description</th><th></th></tr>
+            </thead>
+            <tr *ngFor="let visit of selectedVisits">
+              <td>{{ visit.date }}</td>
+              <td>{{ selectedPets.get(visit.petId)?.name }} ({{ selectedPets.get(visit.petId)?.type?.name }})</td>
+              <td>{{ visit.description }}</td>
+              <td>
+                <button *ngIf="selectedPets.get(visit.petId)" class="btn btn-default btn-sm"
+                        (click)="gotoOwner(selectedPets.get(visit.petId))">Owner</button>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+      </ng-container>
+      </tbody>
+    </table>
+    <div>
+      <button *ngIf="isVetDataReceived" class="btn btn-default" (click)="gotoHome()">Home</button>
+      <button *ngIf="isVetDataReceived" class="btn btn-default" (click)="addVet()">Add Vet</button>
+    </div>
+  </div>

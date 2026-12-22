@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: visits
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: visits
+    chart: "{{ .Chart.Name }}-{{ .Chart.Version }}"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: visits
+  template:
+    metadata:
+      labels:
+        app: visits
+      annotations:
+        # OpenTelemetry Operator auto-instrumentation for .NET (same Instrumentation resource used by the REST service)
+        instrumentation.opentelemetry.io/inject-dotnet: "opentelemetry-operator-system/elastic-instrumentation"
+        {{- if .Values.visits.dotnetRuntime }}
+        instrumentation.opentelemetry.io/otel-dotnet-auto-runtime: {{ .Values.visits.dotnetRuntime | quote }}
+        {{- end }}
+    spec:
+      initContainers:
+        - name: wait-for-redis
+          image: busybox:1.37
+          command: ["sh", "-c", "until nc -z redis 6379; do echo waiting for redis; sleep 2; done"]
+      containers:
+        - name: visits
+          image: "{{ .Values.visits.image.repository }}:{{ .Values.visits.image.tag }}"
+          imagePullPolicy: {{ .Values.visits.image.pullPolicy | default "Always" }}
+          ports:
+            - containerPort: 8080
+          env:
+            - name: REDIS_URL
+              value: "redis:6379"
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: "kafka:9092"
+            - name: KAFKA_TOPIC
+              value: {{ .Values.kafka.topic | quote }}
+            - name: SEED_DATA
+              value: {{ .Values.visits.seedData | quote }}
+            # Telemetry is injected by the operator (exporter endpoint comes from the Instrumentation resource)
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.visits.serviceName | default "petclinic.visits" | quote }}
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "deployment.environment={{ .Values.environment }}"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources:
+            requests:
+              memory: "96Mi"
+              cpu: "50m"
+            limits:
+              memory: "256Mi"
+              cpu: "300m"

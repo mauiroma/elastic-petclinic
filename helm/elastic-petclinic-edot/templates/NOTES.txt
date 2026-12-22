@@ -1,0 +1,41 @@
+elastic-petclinic-edot {{ if .Release.IsInstall }}installed{{ else }}upgraded (revision {{ .Release.Revision }}){{ end }} in namespace "{{ .Values.namespace }}".
+
+  kubectl get pods -n {{ .Values.namespace }} -w     # wait until everything is Ready (~2 min)
+{{- if eq .Values.frontend.service.type "NodePort" }}
+
+External nginx (publish the app on its OWN hostname: it uses absolute paths /petclinic/, /petclinic/api/, /otel/):
+
+  server {
+      listen 80;
+      server_name <your-hostname>;
+
+      location / {
+          proxy_pass http://<node-ip>:{{ .Values.frontend.service.nodePort }};     # minikube: $(minikube ip)
+          proxy_http_version 1.1;
+          proxy_set_header Host              $host;
+          proxy_set_header X-Real-IP         $remote_addr;
+          proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+      }
+  }
+
+Then browse http://<your-hostname>/petclinic/   (do not expose the REST service)
+
+Without nginx (minikube):
+  minikube service frontend -n {{ .Values.namespace }} --url        # then browse <url>/petclinic/
+  or http://<node-ip>:{{ .Values.frontend.service.nodePort }}/petclinic/
+{{- else }}
+
+Frontend service type is {{ .Values.frontend.service.type }}: kubectl get svc frontend -n {{ .Values.namespace }}
+Put it behind your own proxy/ingress on a dedicated hostname (the app uses absolute paths /petclinic/, /petclinic/api/, /otel/).
+{{- end }}
+
+Database : {{ .Values.rest.database.type }}
+Visits   : .NET service + Redis, events on Kafka topic "{{ .Values.kafka.topic }}"
+Billing  : Python service, one invoice per visit (Invoices page, API /petclinic/api/invoices)
+{{- if .Values.loadgen.enabled }}
+Traffic  : Locust load generator running ({{ .Values.loadgen.users }} users). Stats: kubectl logs -f deploy/loadgen -n {{ .Values.namespace }}
+{{- end }}
+
+Notifications (log lines): kubectl logs -f deploy/visit-notification -n {{ .Values.namespace }}
+Invoices (log lines)     : kubectl logs -f deploy/billing -n {{ .Values.namespace }}

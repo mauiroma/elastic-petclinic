@@ -1,0 +1,23 @@
+<div class="container-fluid">
+  <h2 class="page-header"><b>Error Trigger</b></h2>
+  <p class="text-muted">Click the button below to invoke the backend REST endpoint and generate an intentional error, useful for testing observability with EDOT.</p>
+
+  <button class="btn btn-danger" (click)="triggerError()" [disabled]="sending">
+    <span class="glyphicon glyphicon-warning-sign" aria-hidden="true"></span>
+    Trigger Backend Error
+  </button>
+
+  <div *ngIf="sending" class="alert alert-info" style="margin-top: 20px;">
+    <span class="glyphicon glyphicon-refresh" aria-hidden="true"></span>
+    <strong> Sending error to backend…</strong>
+  </div>
+
+  <div *ngIf="errorMessage" class="alert alert-danger" style="margin-top: 20px;">
+    <span class="glyphicon glyphicon-ok-circle" aria-hidden="true"></span>
+    <strong> Error sent — backend responded with:</strong> {{ errorMessage }}
+  </div>
+
+  <div *ngIf="triggered" class="alert alert-success" style="margin-top: 20px;">
+    Request completed without error.
+  </div>
+</div>

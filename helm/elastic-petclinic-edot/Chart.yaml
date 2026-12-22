@@ -1,0 +1,13 @@
+apiVersion: v2
+name: elastic-petclinic-edot
+description: Elastic PetClinic with EDOT (Elastic Distribution of OpenTelemetry) instrumentation
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - petclinic
+  - elastic
+  - opentelemetry
+  - edot
+maintainers:
+  - name: mauiroma

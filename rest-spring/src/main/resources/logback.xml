@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xml>
+
+<configuration scan="true" scanPeriod="30 seconds">
+
+    <contextListener class="ch.qos.logback.classic.jul.LevelChangePropagator">
+        <resetJUL>true</resetJUL>
+    </contextListener>
+
+    <!-- trace_id / span_id are filled in by the EDOT Java agent (empty when the agent is not attached) -->
+    <appender name="console" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{yyyy-MM-dd'T'HH:mm:ss.SSS} %-5level [%thread] trace_id=%X{trace_id} span_id=%X{span_id} %logger{0} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- Verbose by default: application, SQL statements and web layer. Override with LOGGING_LEVEL_<logger> env vars. -->
+    <logger name="org.springframework.samples.petclinic" level="debug"/>
+    <logger name="org.hibernate.SQL" level="debug"/>
+    <logger name="org.springframework.web" level="debug"/>
+
+    <root level="info">
+        <appender-ref ref="console"/>
+    </root>
+</configuration>

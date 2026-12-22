@@ -1,0 +1,54 @@
+{{- if .Values.loadgen.enabled }}
+# Locust load generator (see loadgen-locust/). It calls the in-cluster frontend Service,
+# the same entry point a browser uses, so every request is traced from Envoy down to Redis / Kafka / MySQL.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loadgen
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: loadgen
+    chart: "{{ .Chart.Name }}-{{ .Chart.Version }}"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: loadgen
+  template:
+    metadata:
+      labels:
+        app: loadgen
+    spec:
+      initContainers:
+        - name: wait-for-frontend
+          image: busybox:1.37
+          command: ["sh", "-c", "until nc -z frontend 80; do echo waiting for frontend; sleep 3; done"]
+      containers:
+        - name: locust
+          image: "{{ .Values.loadgen.image.repository }}:{{ .Values.loadgen.image.tag }}"
+          imagePullPolicy: {{ .Values.loadgen.image.pullPolicy | default "Always" }}
+          ports:
+            - containerPort: 8089
+          env:
+            - name: LOCUST_HOST
+              value: "http://frontend"
+            - name: LOCUST_USERS
+              value: {{ .Values.loadgen.users | quote }}
+            - name: LOCUST_SPAWN_RATE
+              value: {{ .Values.loadgen.spawnRate | default 1 | quote }}
+            {{- if .Values.loadgen.runTime }}
+            - name: LOCUST_RUN_TIME
+              value: {{ .Values.loadgen.runTime | quote }}
+            {{- end }}
+            - name: LOCUST_WEB_UI
+              value: {{ .Values.loadgen.webUi | quote }}
+            - name: ERROR_RATE_WEIGHT
+              value: {{ .Values.loadgen.errorWeight | quote }}
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "50m"
+            limits:
+              memory: "256Mi"
+              cpu: "500m"
+{{- end }}

@@ -1,0 +1,69 @@
+<div class="container-fluid">
+  <div class="container xd-container">
+
+    <h2>Invoices</h2>
+
+    <p *ngIf="loaded && invoices.length === 0">
+      No invoices yet: one is issued for every visit you add (the billing service reads the visit events from Kafka).
+    </p>
+
+    <div *ngIf="summary.length > 0">
+      <table id="invoice-summary" class="table table-striped">
+        <thead>
+        <tr>
+          <th>Veterinarian</th>
+          <th class="text-right">Invoices</th>
+          <th class="text-right">Issued</th>
+          <th class="text-right">Paid</th>
+          <th class="text-right">Outstanding</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr *ngFor="let v of summary">
+          <td>{{ v.vetName }}</td>
+          <td class="text-right">{{ v.invoices }}</td>
+          <td class="text-right">{{ v.issued | number:'1.2-2' }}</td>
+          <td class="text-right">{{ v.paid | number:'1.2-2' }}</td>
+          <td class="text-right"><strong>{{ v.outstanding | number:'1.2-2' }}</strong></td>
+        </tr>
+        </tbody>
+        <tfoot>
+        <tr>
+          <td colspan="4" class="text-right">Total outstanding</td>
+          <td class="text-right"><strong>{{ totalOutstanding | number:'1.2-2' }}</strong></td>
+        </tr>
+        </tfoot>
+      </table>
+    </div>
+
+    <table id="invoices" class="table table-striped" *ngIf="invoices.length > 0">
+      <thead>
+      <tr>
+        <th>#</th>
+        <th>Visit date</th>
+        <th>Pet</th>
+        <th>Owner</th>
+        <th>Veterinarian</th>
+        <th>Description</th>
+        <th class="text-right">Amount</th>
+        <th>Status</th>
+        <th></th>
+      </tr>
+      </thead>
+      <tbody>
+      <tr *ngFor="let i of invoices">
+        <td>{{ i.id }}</td>
+        <td>{{ i.visitDate }}</td>
+        <td>{{ i.petName }}</td>
+        <td>{{ i.ownerName }}</td>
+        <td>{{ i.vetName }}</td>
+        <td>{{ i.description }} <small class="text-muted">({{ i.rule }})</small></td>
+        <td class="text-right">{{ i.amount | number:'1.2-2' }} {{ i.currency }}</td>
+        <td><span class="label" [ngClass]="i.status === 'paid' ? 'label-success' : 'label-warning'">{{ i.status }}</span></td>
+        <td><button *ngIf="i.status !== 'paid'" class="btn btn-default btn-sm" (click)="pay(i)">Mark as paid</button></td>
+      </tr>
+      </tbody>
+    </table>
+
+  </div>
+</div>

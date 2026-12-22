@@ -1,0 +1,11 @@
+# fastapi >= 0.142 requires opentelemetry-api >= 1.44 and imports it from site-packages. The operator's
+# auto-instrumentation (first on PYTHONPATH) ships its own, older opentelemetry -> ImportError at startup.
+fastapi>=0.115,<0.142
+# anyio 4.15+ imports typing_extensions.sentinel, which the older typing_extensions shipped by the operator
+# does not have -> ImportError at startup
+anyio>=4.4,<4.15
+uvicorn>=0.32
+redis>=5.2
+requests>=2.32
+confluent-kafka>=2.6
+# no opentelemetry-* here: the API comes from the operator's auto-instrumentation

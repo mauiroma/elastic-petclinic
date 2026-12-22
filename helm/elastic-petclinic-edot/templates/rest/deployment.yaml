@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rest
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: rest
+    chart: "{{ .Chart.Name }}-{{ .Chart.Version }}"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rest
+  template:
+    metadata:
+      labels:
+        app: rest
+      annotations:
+        instrumentation.opentelemetry.io/inject-java: "opentelemetry-operator-system/elastic-instrumentation"
+    spec:
+      {{- if and (eq .Values.rest.database.type "mysql") .Values.mysql.deploy }}
+      initContainers:
+        - name: wait-for-mysql
+          image: busybox:1.37
+          command: ["sh", "-c", "until nc -z mysql 3306; do echo waiting for mysql; sleep 3; done"]
+      {{- end }}
+      containers:
+        - name: rest
+          image: "{{ .Values.rest.image.repository }}:{{ .Values.rest.image.tag }}"
+          imagePullPolicy: {{ .Values.rest.image.pullPolicy | default "Always" }}
+          ports:
+            - containerPort: 9966
+          env:
+            {{- if eq .Values.rest.database.type "mysql" }}
+            - name: SPRING_PROFILES_ACTIVE
+              value: "mysql,spring-data-jpa"
+            - name: MYSQL_URL
+              value: {{ .Values.mysql.url | default (printf "jdbc:mysql://mysql.%s.svc.cluster.local:3306/%s" .Values.namespace (.Values.mysql.database | default "petclinic")) | quote }}
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-credentials
+                  key: username
+            - name: MYSQL_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-credentials
+                  key: password
+            {{- else }}
+            - name: SPRING_PROFILES_ACTIVE
+              value: "h2,spring-data-jpa"
+            {{- end }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.rest.serviceName | default "petclinic.rest" | quote }}
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "deployment.environment={{ .Values.environment }}"
+          readinessProbe:
+            tcpSocket:
+              port: 9966
+            initialDelaySeconds: 60
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 9966
+            initialDelaySeconds: 120
+            periodSeconds: 30
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
