@@ -111,3 +111,7 @@
   outline: 2px solid #0B64DD;
   outline-offset: 2px;
 }
+
+.chaos-loglevel-row { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.chaos-loglevel-name { width: 180px; margin: 0; font-weight: 600; }
+.chaos-loglevel-select { width: 220px; }

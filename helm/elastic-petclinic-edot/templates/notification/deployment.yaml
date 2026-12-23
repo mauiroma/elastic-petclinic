@@ -1,5 +1,5 @@
-# visit-notification (Go): consumes the "visit created" events from Kafka and notifies the vet (log line).
-# No Service: nothing calls it, it only reads from Kafka and calls the REST API for pet/vet names.
+# visit-notification (Go): consumes the "visit created" events from Kafka and notifies the vet (log line). The last hour of
+# notifications is kept in Redis and served on /petclinic/api/notifications (Service visit-notification, Envoy route).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -22,6 +22,9 @@ spec:
         - name: wait-for-kafka
           image: busybox:1.37
           command: ["sh", "-c", "until nc -z kafka 9092; do echo waiting for kafka; sleep 2; done"]
+        - name: wait-for-redis
+          image: busybox:1.37
+          command: ["sh", "-c", "until nc -z redis 6379; do echo waiting for redis; sleep 2; done"]
       containers:
         - name: visit-notification
           image: "{{ .Values.notification.image.repository }}:{{ .Values.notification.image.tag }}"
@@ -39,6 +42,10 @@ spec:
               value: {{ .Values.kafka.topic | quote }}
             - name: REST_URL
               value: "http://rest"
+            - name: REDIS_ADDR
+              value: "redis:6379"
+            - name: NOTIFICATION_RETENTION
+              value: {{ .Values.notification.retention | default "1h" | quote }}
             - name: LOG_LEVEL
               value: {{ .Values.notification.logLevel | default "debug" | quote }}
             # OpenTelemetry Go SDK: standard OTLP settings, sent to the EDOT collector

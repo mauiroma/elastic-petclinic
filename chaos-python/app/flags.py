@@ -1,4 +1,4 @@
-"""Catalog and state of the chaos flags.
+"""Catalog and state of the chaos flags and of the runtime log levels.
 
 The state (enabled + parameter of each flag) lives in a Redis hash, so it survives a restart of this service; if Redis is
 not reachable it falls back to memory, so the Chaos page keeps working.
@@ -12,6 +12,10 @@ import redis
 
 log = logging.getLogger("chaos.flags")
 STATE_KEY = "chaos:flags"
+LEVELS_KEY = "chaos:loglevels"
+# Services whose log level can be changed at runtime, and the levels they accept (None = keep the configured level)
+LEVEL_SERVICES = ["rest", "visits", "billing", "notification"]
+LEVELS = ["DEBUG", "INFO", "WARN", "ERROR"]
 
 # key, service, title, description, paramName, paramDefault, paramMin, paramMax
 _CATALOG = [
@@ -55,26 +59,26 @@ class FlagStore:
         host, _, port = redis_url.partition(":")
         self._redis = redis.Redis(host=host or "localhost", port=int(port or 6379), decode_responses=True,
                                   socket_connect_timeout=1, socket_timeout=1)
-        self._memory: dict[str, str] = {}
+        self._memory: dict[str, dict[str, str]] = {STATE_KEY: {}, LEVELS_KEY: {}}
         self._lock = threading.Lock()
 
     # -- persistence -------------------------------------------------------------------------------------------
-    def _load(self) -> dict[str, dict]:
+    def _load(self, hash_key: str = STATE_KEY) -> dict[str, dict]:
         try:
-            raw = self._redis.hgetall(STATE_KEY)
+            raw = self._redis.hgetall(hash_key)
         except redis.RedisError as exc:
             log.warning("Redis not available (%s): using the in-memory state", exc)
-            raw = dict(self._memory)
+            raw = dict(self._memory[hash_key])
         return {k: json.loads(v) for k, v in raw.items()}
 
-    def _save(self, key: str, state: dict):
+    def _save(self, key: str, state: dict, hash_key: str = STATE_KEY):
         payload = json.dumps(state)
         with self._lock:
-            self._memory[key] = payload
+            self._memory[hash_key][key] = payload
         try:
-            self._redis.hset(STATE_KEY, key, payload)
+            self._redis.hset(hash_key, key, payload)
         except redis.RedisError as exc:
-            log.warning("Redis not available (%s): flag %s kept in memory only", exc, key)
+            log.warning("Redis not available (%s): %s kept in memory only", exc, key)
 
     # -- API ---------------------------------------------------------------------------------------------------
     def _view(self, key: str, state: dict | None) -> dict:
@@ -122,3 +126,28 @@ class FlagStore:
             if self._load().get(key, {}).get("enabled"):
                 self.set(key, False, None)
         return self.all()
+
+    # -- runtime log levels ------------------------------------------------------------------------------------
+    def log_levels(self) -> dict[str, str | None]:
+        """service -> "DEBUG" | "INFO" | "WARN" | "ERROR", or None = keep the level the service is configured with."""
+        state = self._load(LEVELS_KEY)
+        return {svc: state.get(svc, {}).get("level") for svc in LEVEL_SERVICES}
+
+    def set_log_level(self, service: str, level: str | None) -> dict:
+        if service not in LEVEL_SERVICES:
+            raise KeyError(service)
+        if level is not None:
+            level = level.upper()
+            if level not in LEVELS:
+                raise FlagError(f"level must be one of {', '.join(LEVELS)} or null")
+        state = {"level": level, "updatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        self._save(service, state, LEVELS_KEY)
+        log.info("CHAOS log level of %s %s", service, f"set to {level}" if level else "back to default")
+        return {"service": service, **state}
+
+    def reset_log_levels(self) -> dict[str, str | None]:
+        for service, level in self.log_levels().items():
+            if level is not None:
+                self.set_log_level(service, None)
+        return self.log_levels()
+

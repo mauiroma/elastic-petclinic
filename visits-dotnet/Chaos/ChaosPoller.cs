@@ -1,7 +1,7 @@
 namespace VisitsService.Chaos;
 
 /// <summary>Polls the chaos service every 3 s (2 s timeout). On any error the last known state is kept. Never throws.</summary>
-public sealed class ChaosPoller(ChaosFlags flags, ILogger<ChaosPoller> logger) : BackgroundService
+public sealed class ChaosPoller(ChaosFlags flags, ChaosLogLevel logLevel, ILogger<ChaosPoller> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(3);
 
@@ -21,6 +21,7 @@ public sealed class ChaosPoller(ChaosFlags flags, ILogger<ChaosPoller> logger) :
             try
             {
                 flags.Update(await http.GetStringAsync(flags.Url, stoppingToken));
+                logLevel.Apply(flags.LogLevelOverride);
                 if (failing) { logger.LogInformation("CHAOS flags reachable again"); failing = false; }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }

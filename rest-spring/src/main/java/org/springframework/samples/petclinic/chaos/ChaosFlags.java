@@ -40,6 +40,7 @@ public class ChaosFlags {
     private final JsonMapper mapper = JsonMapper.builder().build();
     private final Map<String, Long> lastWarn = new ConcurrentHashMap<>();
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private final ChaosLogLevel logLevel = new ChaosLogLevel();
     private volatile Map<String, State> state = Map.of();
     private volatile boolean reachable = true;
 
@@ -94,7 +95,9 @@ public class ChaosFlags {
             try {
                 HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() == 200) {
-                    apply(parse(response.body()));
+                    JsonNode root = mapper.readTree(response.body());
+                    apply(parse(root));
+                    logLevel.apply(logLevelOf(root));
                     markReachable(true, null);
                 } else {
                     markReachable(false, "HTTP " + response.statusCode());
@@ -121,9 +124,15 @@ public class ChaosFlags {
         }
     }
 
-    private Map<String, State> parse(String body) {
+    /** "logLevels.rest" of the answer: DEBUG / INFO / WARN / ERROR, or null (no override, or an old chaos service). */
+    private static String logLevelOf(JsonNode root) {
+        JsonNode levels = root.get("logLevels");
+        JsonNode level = levels != null && levels.isObject() ? levels.get("rest") : null;
+        return level != null && level.isString() ? level.textValue() : null;
+    }
+
+    private Map<String, State> parse(JsonNode root) {
         Map<String, State> flags = new HashMap<>();
-        JsonNode root = mapper.readTree(body);
         JsonNode array = root.get("flags");
         if (array == null || !array.isArray()) {
             return flags;

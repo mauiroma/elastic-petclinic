@@ -28,6 +28,10 @@ class FlagUpdate(BaseModel):
     param: float | None = None
 
 
+class LogLevelUpdate(BaseModel):
+    level: str | None = None   # DEBUG | INFO | WARN | ERROR, null = back to the level the service is configured with
+
+
 @app.get("/healthz")
 def healthz():
     return {"status": "UP"}
@@ -35,7 +39,8 @@ def healthz():
 
 @api.get("/flags")
 def list_flags():
-    return {"flags": store.all()}
+    """Polled by every service: the flags plus the runtime log level wanted for each service."""
+    return {"flags": store.all(), "logLevels": store.log_levels()}
 
 
 @api.get("/flags/{key}")
@@ -60,6 +65,21 @@ def set_flag(key: str, update: FlagUpdate):
 def reset():
     log.info("CHAOS reset: every flag turned off")
     return {"flags": store.reset()}
+
+
+@api.put("/log-levels/{service}")
+def set_log_level(service: str, update: LogLevelUpdate):
+    try:
+        return store.set_log_level(service, update.level)
+    except KeyError:
+        raise HTTPException(404, "unknown service")
+    except FlagError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@api.post("/log-levels/reset")
+def reset_log_levels():
+    return {"logLevels": store.reset_log_levels()}
 
 
 app.include_router(api)

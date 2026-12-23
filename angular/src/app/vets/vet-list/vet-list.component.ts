@@ -149,6 +149,11 @@ export class VetListComponent implements OnInit {
     this.router.navigate(['/owners', pet.ownerId]);
   }
 
+  /** Notifications of the last hour sent to this vet */
+  gotoNotifications(vet: Vet) {
+    this.router.navigate(['/notifications'], {queryParams: {vetId: vet.id}});
+  }
+
   gotoHome() {
     this.router.navigate(['/welcome']);
   }

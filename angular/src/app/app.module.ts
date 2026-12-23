@@ -32,6 +32,7 @@ import {VisitsModule} from './visits/visits.module';
 import {PetTypesModule} from './pettypes/pettypes.module';
 import {VetsModule} from './vets/vets.module';
 import {InvoicesModule} from './invoices/invoices.module';
+import {NotificationsModule} from './notifications/notifications.module';
 import {ChaosModule} from './chaos/chaos.module';
 import {ChaosEffectsService} from './chaos/chaos-effects.service';
 import {PartsModule} from './parts/parts.module';
@@ -55,6 +56,7 @@ import {BrowserAnimationsModule} from '@angular/platform-browser/animations';
     PetTypesModule,
     VetsModule,
     InvoicesModule,
+    NotificationsModule,
     ChaosModule,
     SpecialtiesModule,
     ErrorsModule,

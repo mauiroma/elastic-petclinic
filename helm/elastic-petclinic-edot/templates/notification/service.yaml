@@ -1,0 +1,15 @@
+# visit-notification: serves the notifications of the last hour (GET /petclinic/api/notifications), routed by Envoy.
+apiVersion: v1
+kind: Service
+metadata:
+  name: visit-notification
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: visit-notification
+spec:
+  selector:
+    app: visit-notification
+  ports:
+    - port: 80
+      targetPort: 8080
+  type: ClusterIP

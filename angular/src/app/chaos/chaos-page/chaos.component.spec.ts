@@ -31,16 +31,16 @@ describe('ChaosComponent', () => {
     fixture = TestBed.createComponent(ChaosComponent);
   });
 
-  function load(flags = FLAGS) {
+  function load(flags = FLAGS, logLevels: any = {rest: null, visits: null, billing: null, notification: null}) {
     fixture.detectChanges();
     tick(); // timer(0, 3000) fires
-    http.expectOne(r => r.url.endsWith('/chaos/flags') && r.method === 'GET').flush({flags});
+    http.expectOne(r => r.url.endsWith('/chaos/flags') && r.method === 'GET').flush({flags, logLevels});
     fixture.detectChanges();
   }
 
   it('groups the flags by service, in the display order', fakeAsync(() => {
     load();
-    const headings = Array.from(fixture.nativeElement.querySelectorAll('.panel-heading strong')).map((e: any) => e.textContent.trim());
+    const headings = Array.from(fixture.nativeElement.querySelectorAll('.chaos-group:not(.chaos-loglevels) .panel-heading strong')).map((e: any) => e.textContent.trim());
     expect(headings).toEqual(['REST (Spring Boot)', 'Billing (Python)', 'Frontend (Angular, in this browser)']);
     expect(fixture.nativeElement.querySelectorAll('.chaos-switch').length).toBe(4);
     expect(fixture.nativeElement.querySelectorAll('.chaos-param input').length).toBe(1);
@@ -107,6 +107,64 @@ describe('ChaosComponent', () => {
     expect(req.request.method).toBe('POST');
     req.flush({flags: [FLAGS[1], FLAGS[2]]});
     expect(c.activeCount).toBe(0);
+    discardPeriodicTasks();
+  }));
+
+  it('shows one log level row per service, as configured by default', fakeAsync(() => {
+    load();
+    const rows = fixture.nativeElement.querySelectorAll('.chaos-loglevel-row');
+    expect(rows.length).toBe(4);
+    expect(rows[0].textContent).toContain('REST (Java)');
+    expect(rows[0].querySelector('select').value).toBe('');
+    expect(fixture.nativeElement.querySelector('.chaos-loglevels .label').textContent).toContain('0 overridden');
+    discardPeriodicTasks();
+  }));
+
+  it('applies a log level right away with a PUT, and null for the default', fakeAsync(() => {
+    load();
+    const c = fixture.componentInstance;
+    c.onLogLevel('billing', 'DEBUG');
+    let req = http.expectOne(r => r.url.endsWith('/chaos/log-levels/billing'));
+    expect(req.request.method).toBe('PUT');
+    expect(req.request.body).toEqual({level: 'DEBUG'});
+    req.flush({service: 'billing', level: 'DEBUG', updatedAt: 'now'});
+    fixture.detectChanges();
+    expect(c.overriddenLogCount).toBe(1);
+    expect(fixture.nativeElement.querySelectorAll('.chaos-loglevel-row .label-warning').length).toBe(1);
+
+    c.onLogLevel('billing', '');
+    req = http.expectOne(r => r.url.endsWith('/chaos/log-levels/billing'));
+    expect(req.request.body).toEqual({level: null});
+    req.flush({service: 'billing', level: null, updatedAt: 'now'});
+    expect(c.overriddenLogCount).toBe(0);
+    discardPeriodicTasks();
+  }));
+
+  it('does not let the auto-refresh overwrite a log level being changed', fakeAsync(() => {
+    load();
+    const c = fixture.componentInstance;
+    c.onLogLevel('rest', 'ERROR');
+    const put = http.expectOne(r => r.url.endsWith('/chaos/log-levels/rest'));
+    tick(3000);
+    http.expectOne(r => r.url.endsWith('/chaos/flags') && r.method === 'GET')
+      .flush({flags: FLAGS, logLevels: {rest: null, visits: null, billing: null, notification: null}});
+    expect(c.logLevelOf('rest')).toBe('ERROR');
+    put.flush({service: 'rest', level: 'ERROR', updatedAt: 'now'});
+    expect(c.logLevelOf('rest')).toBe('ERROR');
+    discardPeriodicTasks();
+  }));
+
+  it('resets the log levels without touching the flags', fakeAsync(() => {
+    load([{...FLAGS[1], enabled: true}, FLAGS[2]], {rest: 'DEBUG', visits: null, billing: 'ERROR', notification: null});
+    const c = fixture.componentInstance;
+    expect(c.overriddenLogCount).toBe(2);
+    expect(c.activeCount).toBe(1);
+    c.resetLogLevels();
+    const req = http.expectOne(r => r.url.endsWith('/chaos/log-levels/reset'));
+    expect(req.request.method).toBe('POST');
+    req.flush({logLevels: {rest: null, visits: null, billing: null, notification: null}});
+    expect(c.overriddenLogCount).toBe(0);
+    expect(c.activeCount).toBe(1);
     discardPeriodicTasks();
   }));
 });

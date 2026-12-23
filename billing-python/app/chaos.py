@@ -4,6 +4,9 @@ The flags live in the `chaos` service (GET ${CHAOS_URL}/petclinic/api/chaos/flag
 thread and keeps the last known state, so a request never waits for it and a chaos outage never breaks billing.
 CHAOS_URL empty or unset: chaos is fully disabled (every flag off, no polling).
 
+The same answer carries `logLevels`: the log level to use at runtime for each service (null = the level configured at
+startup). See "Runtime log level" below.
+
 No OpenTelemetry code here (the operator injects the agent) and no dependency besides `requests`.
 """
 import logging
@@ -139,12 +142,92 @@ def _leak_loop():
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# Runtime log level
+# ---------------------------------------------------------------------------------------------------------------------
+SERVICE = "billing"
+_LEVELS = {"DEBUG": logging.DEBUG, "INFO": logging.INFO, "WARN": logging.WARNING, "ERROR": logging.ERROR}
+_LOGGERS = ("billing", "uvicorn", "uvicorn.access", "uvicorn.error")  # always overridden, when they exist
+_RESTRAINED = ("urllib3",)  # kept at INFO on purpose by main.py: never more verbose than that, even on a DEBUG override
+
+_override: str | None = None  # override currently applied (None = the level configured at startup)
+_original: dict | None = None  # levels remembered the first time an override is applied
+
+
+def _snapshot() -> dict:
+    """The levels to restore later: the root logger, every logger with an explicit level, the handlers with a level."""
+    loggers = {"": logging.root.level}
+    handlers: list[tuple[logging.Handler, int]] = []
+    seen: set[int] = set()
+
+    def add_handlers(logger: logging.Logger):
+        for handler in logger.handlers:
+            if handler.level != logging.NOTSET and id(handler) not in seen:
+                seen.add(id(handler))
+                handlers.append((handler, handler.level))
+
+    add_handlers(logging.root)
+    for name, logger in list(logging.root.manager.loggerDict.items()):
+        if not isinstance(logger, logging.Logger):  # placeholder of a parent that was never created
+            continue
+        if logger.level != logging.NOTSET or name in _LOGGERS:
+            loggers[name] = logger.level
+        add_handlers(logger)
+    return {"loggers": loggers, "handlers": handlers}
+
+
+def _set_levels(target: int | None):
+    """Apply `target` to everything remembered in `_original`; None puts the remembered levels back."""
+    for name, original in _original["loggers"].items():
+        if target is None:
+            level = original
+        elif name in _RESTRAINED:
+            level = max(target, original)
+        else:
+            level = target
+        logging.getLogger(name).setLevel(level)
+    for handler, original in _original["handlers"]:
+        handler.setLevel(original if target is None else target)
+
+
+def _apply_log_level(levels):
+    """Apply the `billing` entry of the `logLevels` object received from the chaos service (null / missing = default)."""
+    global _override, _original
+    raw = levels.get(SERVICE) if isinstance(levels, dict) else None
+    wanted = None
+    if raw is not None:
+        wanted = str(raw).strip().upper()
+        wanted = "WARN" if wanted == "WARNING" else wanted
+        if wanted not in _LEVELS:
+            log.warning("LOGLEVEL %s ignoring unknown level %r", SERVICE, raw)
+            return
+    if wanted == _override:
+        return
+    if _original is None:
+        _original = _snapshot()
+    current = logging.root.level
+    target = _LEVELS[wanted] if wanted else None
+    new = target if target is not None else _original["loggers"][""]
+    if wanted is None:
+        message = f"LOGLEVEL {SERVICE} back to default"
+    else:
+        message = f"LOGLEVEL {SERVICE} set to {wanted} (was {_override or 'default'})"
+    stricter = new > current  # a stricter level would hide the message afterwards: say it first
+    if stricter:
+        log.warning(message)
+    _set_levels(target)
+    if not stricter:
+        log.warning(message)
+    _override = wanted
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Poller
 # ---------------------------------------------------------------------------------------------------------------------
 def _refresh():
     r = requests.get(f"{CHAOS_URL}/petclinic/api/chaos/flags", timeout=2)
     r.raise_for_status()
-    received = {f.get("key"): f for f in r.json().get("flags", [])}
+    body = r.json()
+    received = {f.get("key"): f for f in body.get("flags", [])}
     new_state = {}
     for key in FLAGS:
         flag = received.get(key) or {}
@@ -158,6 +241,10 @@ def _refresh():
             log.info("CHAOS %s turned %s%s", key, "ON" if on else "OFF",
                      f" (param={value:g})" if on and value is not None else "")
     _apply_cpu()
+    try:
+        _apply_log_level(body.get("logLevels"))
+    except Exception as e:  # a log-level problem is not a chaos outage
+        log.warning("LOGLEVEL %s could not be applied: %s", SERVICE, e)
 
 
 def _poll_loop():

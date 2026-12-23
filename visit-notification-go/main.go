@@ -1,5 +1,5 @@
 // visit-notification: consumes "visit created" events from Kafka and notifies the veterinarian.
-// There is no external notification channel yet, so the "notification" is a log line.
+// The "notification" is a log line, also kept in Redis for the last hour and served on /petclinic/api/notifications.
 package main
 
 import (
@@ -77,9 +77,17 @@ func main() {
 	restURL := strings.TrimRight(env("REST_URL", "http://rest"), "/")
 	slog.Info("visit-notification starting", "brokers", brokers, "topic", topic, "group", group, "rest", restURL)
 
-	// Health endpoint for Kubernetes probes
+	retention, err := time.ParseDuration(env("NOTIFICATION_RETENTION", "1h"))
+	if err != nil || retention <= 0 {
+		retention = time.Hour
+	}
+	store := newNotificationStore(env("REDIS_ADDR", "redis:6379"), retention)
+	store.startPruner(ctx)
+
+	// Health endpoint for Kubernetes probes and the notifications API
 	go func() {
 		mux := http.NewServeMux()
+		mux.Handle("/petclinic/api/notifications", otelhttp.NewHandler(store.handler(), "GET /petclinic/api/notifications"))
 		mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 			if ready.Load() {
 				_, _ = w.Write([]byte(`{"status":"UP"}`))
@@ -103,8 +111,14 @@ func main() {
 		MinBytes:              1,
 		MaxBytes:              1e6,
 		MaxWait:               time.Second,
-		Logger:                kafka.LoggerFunc(func(f string, a ...any) { slog.Debug(fmt.Sprintf("kafka: "+f, a...)) }),
-		ErrorLogger:           kafka.LoggerFunc(func(f string, a ...any) { slog.Warn(fmt.Sprintf("kafka: "+f, a...)) }),
+		Logger: kafka.LoggerFunc(func(f string, a ...any) {
+			// An idle consumer gets "no messages received ... Request Timed Out" every MaxWait: it is not an error.
+			if strings.Contains(f, "no messages received from kafka") {
+				return
+			}
+			slog.Debug(fmt.Sprintf("kafka: "+f, a...))
+		}),
+		ErrorLogger: kafka.LoggerFunc(func(f string, a ...any) { slog.Warn(fmt.Sprintf("kafka: "+f, a...)) }),
 	})
 	defer reader.Close()
 
@@ -128,7 +142,7 @@ consume:
 		// is retried every second, which blocks the partition and makes the consumer lag grow. The reader keeps its
 		// group heartbeats in the background, so waiting here does not trigger a rebalance.
 		for {
-			err := handle(ctx, tracer, httpClient, restURL, msg)
+			err := handle(ctx, tracer, httpClient, restURL, store, msg)
 			if err == nil {
 				break
 			}
@@ -151,7 +165,7 @@ consume:
 }
 
 // handle processes one event. It returns an error only when the message must be retried (chaos flag notification.poison).
-func handle(parent context.Context, tracer trace.Tracer, client *http.Client, restURL string, msg kafka.Message) error {
+func handle(parent context.Context, tracer trace.Tracer, client *http.Client, restURL string, store *notificationStore, msg kafka.Message) error {
 	// Continue the trace started by the visits service
 	ctx := otel.GetTextMapPropagator().Extract(parent, kafkaHeaders(msg.Headers))
 	ctx, span := tracer.Start(ctx, msg.Topic+" process", trace.WithSpanKind(trace.SpanKindConsumer),
@@ -200,6 +214,13 @@ func handle(parent context.Context, tracer trace.Tracer, client *http.Client, re
 	slog.InfoContext(ctx, fmt.Sprintf("NOTIFICATION to vet %s: a visit for pet %s has been added on %s (%s)",
 		vetName, petName, ev.Date, ev.Description),
 		"visitId", ev.VisitID, "petId", ev.PetID, "petName", petName, "vetId", ev.VetID, "vetName", vetName, "date", ev.Date)
+
+	if err := store.add(ctx, notification{
+		ID: notificationID(msg.Partition, msg.Offset), VetID: ev.VetID, VetName: vetName, PetID: ev.PetID, PetName: petName,
+		VisitDate: ev.Date, Description: ev.Description, TraceID: span.SpanContext().TraceID().String(),
+	}); err != nil {
+		slog.WarnContext(ctx, "cannot store the notification", "error", err)
+	}
 	return nil
 }
 

@@ -2,23 +2,23 @@
 
 Demo of **EDOT (Elastic Distribution of OpenTelemetry)** on Kubernetes: a polyglot PetClinic (Angular, Spring Boot, .NET, Go, Python, Redis, Kafka), fully instrumented and visible in Elastic Observability (traces, logs, service map, browser RUM).
 
-> Unofficial demo: it is not an Elastic product. It started from the [spring-petclinic-rest](https://github.com/spring-petclinic/spring-petclinic-rest) and [spring-petclinic-angular](https://github.com/spring-petclinic/spring-petclinic-angular) projects (Apache License 2.0) and was then extended: Envoy frontend proxy, a visits microservice in .NET with Redis, Kafka, a Go notification service, a Python billing service, a Chaos page with feature flags to break things on purpose, a Locust load generator, a MySQL option, EDOT instrumentation and a Helm chart. See [Credits](#credits).
+> Unofficial demo: it is not an Elastic product. It is derived from the [spring-petclinic-rest](https://github.com/spring-petclinic/spring-petclinic-rest) and [spring-petclinic-angular](https://github.com/spring-petclinic/spring-petclinic-angular) projects (Apache License 2.0) and adds an Envoy frontend proxy, a visits microservice in .NET with Redis, Kafka, a Go notification service, a Python billing service, a Chaos page with feature flags to break things on purpose, a Locust load generator, a MySQL option, EDOT instrumentation and a Helm chart. See [Credits](#credits).
 
 | Component | What it is | How it is instrumented |
 |---|---|---|
 | [angular](./angular/) | Angular SPA, served by a static nginx behind **Envoy** | **EDOT Browser SDK** (RUM) + Envoy tracing |
 | [rest-spring](./rest-spring/) | Spring Boot REST API: owners, pets, vets (H2 in-memory DB, or MySQL) | **EDOT Operator** auto-instrumentation (Java agent injected via pod annotation) |
 | [visits-dotnet](./visits-dotnet/) | **.NET 10** minimal API that manages the visits, stored in **Redis** | **EDOT Operator** auto-instrumentation (.NET agent injected via pod annotation): ASP.NET Core, Redis, Kafka |
-| [visit-notification-go](./visit-notification-go/) | **Go** consumer: reads "visit created" events from **Kafka** and notifies the vet (for now a log line) | **OpenTelemetry Go SDK** (traces + logs over OTLP), trace context propagated through Kafka headers |
+| [visit-notification-go](./visit-notification-go/) | **Go** consumer: reads "visit created" events from **Kafka** and notifies the vet (a log line, also kept for one hour and shown in the **Notifications** page) | **OpenTelemetry Go SDK** (traces + logs over OTLP), trace context propagated through Kafka headers |
 | [billing-python](./billing-python/) | **Python (FastAPI)** billing: one invoice per "visit created" Kafka event (price by vet specialty), stored in **Redis**; "Invoices" page in the UI | **EDOT Operator** auto-instrumentation (Python agent injected via pod annotation) |
 | [chaos-python](./chaos-python/) | **Python (FastAPI)** feature-flag service behind the **Chaos** page of the UI: switches failures of the other services on and off (see [Chaos](#chaos-break-things-on-purpose)); state in **Redis** | **EDOT Operator** auto-instrumentation (Python agent injected via pod annotation) |
 | [loadgen-locust](./loadgen-locust/) | **Locust** load generator: browses owners and vets, adds/deletes visits, and triggers a few errors, through the frontend | none needed: the traffic it creates is traced starting from Envoy |
 
 The services log verbosely (one line per request and per service call, SQL / Redis / Kafka operations, with `trace_id` / `span_id`) so that **Logs** in Kibana are rich and correlated with traces.
 
-Auto-instrumentation is used wherever possible: the OpenTelemetry Operator injects the agent into the **REST** (Java), **visits** (.NET) and **billing** (Python) pods through the `instrumentation.opentelemetry.io/inject-*` annotations, with no OpenTelemetry code in the apps. The **Go** service uses the OpenTelemetry Go SDK instead: Go auto-instrumentation is eBPF based and needs a privileged sidecar, so for now it is instrumented in code.
+Auto-instrumentation is used wherever possible: the OpenTelemetry Operator injects the agent into the **REST** (Java), **visits** (.NET) and **billing** (Python) pods through the `instrumentation.opentelemetry.io/inject-*` annotations, with no OpenTelemetry code in the apps. The **Go** service uses the OpenTelemetry Go SDK instead: Go auto-instrumentation is eBPF based and needs a privileged sidecar, so it is instrumented in code.
 
-The REST service differs from the original only in its log statements and in a `GET /petclinic/api/trigger-error` endpoint that throws on purpose, handy to test error observability. It makes no outgoing calls except to its database and, to read the [Chaos](#chaos-break-things-on-purpose) flags, to the chaos service; the visits live in the .NET service (Redis).
+The REST service adds log statements and a `GET /petclinic/api/trigger-error` endpoint that throws on purpose, handy to test error observability. It makes no outgoing calls except to its database and, to read the [Chaos](#chaos-break-things-on-purpose) flags, to the chaos service; the visits live in the .NET service (Redis).
 
 ## Architecture
 
@@ -50,6 +50,8 @@ graph LR
     Visits --> Redis
     Visits -->|"visit created"| Kafka
     Kafka --> Notif
+    Notif -->|"last hour of notifications"| Redis
+    Envoy -->|"/petclinic/api/notifications"| Notif
     Kafka --> Billing
     Billing --> Redis
     Billing -->|"pet / vet names"| Rest
@@ -70,7 +72,7 @@ graph LR
     Collector --> Elastic
 ```
 
-Only the frontend is exposed. The browser calls the relative URL `/petclinic/api/` and Envoy forwards it: `visits` and `owners/{id}/pets/{id}/visits` go to the **visits** service, `invoices` to **billing**, `chaos` to **chaos**, everything else to **rest**. No CORS and no second public endpoint.
+Only the frontend is exposed. The browser calls the relative URL `/petclinic/api/` and Envoy forwards it: `visits` and `owners/{id}/pets/{id}/visits` go to the **visits** service, `invoices` to **billing**, `notifications` to **visit-notification**, `chaos` to **chaos**, everything else to **rest**. No CORS and no second public endpoint.
 
 When a visit is added, the visits service publishes a `visit.created` event on the Kafka topic `visits.created`; **visit-notification** consumes it, asks the REST API for the pet and vet names and writes the "notification" to its log:
 
@@ -81,6 +83,8 @@ NOTIFICATION to vet Helen Leary (#2): a visit for pet Leo (#1) has been added on
 ```bash
 kubectl logs -f deploy/visit-notification -n petclinic
 ```
+
+The notifications are also stored in Redis and shown in the **Notifications** page of the UI (menu entry, or the *Notifications* button of each vet in the *Veterinarians* page, which opens the page filtered on that vet). Only the **last hour** is kept: the service deletes the older entries every time it stores or serves a notification, and once a minute, so Redis never holds more than an hour of them (`notification.retention`, default `1h`). The API is `GET /petclinic/api/notifications[?vetId=<id>]`, newest first. If Redis is down the notification is still logged and the Kafka event is consumed normally.
 
 The same event is consumed by **billing**, which asks the REST API for the pet, its owner and the vet, prices the visit by the vet's most expensive specialty (radiology 90, dentistry 80, surgery 120, otherwise 40 EUR) and stores one invoice in Redis. The **Invoices** page of the UI lists them, with totals per vet and a "Mark as paid" button; the API is `/petclinic/api/invoices` (`/summary`, `/{id}`, `POST /{id}/pay`, `DELETE /{id}`). Billing and visit-notification are two consumer groups on the same topic, so one visit produces a single trace that reaches both.
 
@@ -97,7 +101,7 @@ When you add a visit you choose the **veterinarian**; in the *Veterinarians* pag
 - A Kubernetes cluster with `kubectl` and `helm` (3.9 up to 4.3.0, a requirement of the OpenTelemetry kube-stack chart) pointed at it — [minikube](https://minikube.sigs.k8s.io/) is enough.
 - An **Elastic Cloud Serverless Observability project** and the **EDOT Operator + collector** on the cluster, see [Elastic and EDOT setup](#elastic-and-edot-setup) below.
 
-The default images are already on Docker Hub: no build is needed to try the demo.
+The images are on Docker Hub: no build is needed to try the demo.
 
 #### Elastic and EDOT setup
 
@@ -137,11 +141,15 @@ kubectl get pods -n petclinic -w        # wait until frontend (2/2), rest, visit
 
 ### 3. Open the app
 
-```bash
-minikube service frontend -n petclinic --url      # prints the URL, e.g. http://192.168.49.2:30081
-```
+- **Local cluster (minikube, kind, Docker Desktop):** run the script from the root of the repository. It starts a `kubectl port-forward` to the frontend, waits until the app answers and opens the browser on `http://localhost:8080/petclinic/` (another port: `./open-frontend.sh 9000`; another namespace: `NAMESPACE=<ns> ./open-frontend.sh`). Stop it with Ctrl+C.
 
-Open `<that url>/petclinic/`, browse owners/pets/vets, add a visit to a pet (choosing the vet), then open *Veterinarians* to expand the upcoming visits and *Invoices* to see the invoice created for it. A few demo visits (and their invoices) are preloaded. To generate an error, open `<url>/petclinic/error-trigger` or call `<url>/petclinic/api/trigger-error`.
+  ```bash
+  ./open-frontend.sh
+  ```
+
+- **Kubernetes cluster or VM:** the frontend is a `NodePort` Service (`30081`, or a `LoadBalancer` on a cloud cluster, see [Minikube vs cloud](#minikube-vs-cloud-eks--gke--aks)). Publish it on its own hostname with an nginx in front, as described in [Behind an external nginx](#behind-an-external-nginx-minikube--vm-setups), then open `http://<your-hostname>/petclinic/`.
+
+Browse owners/pets/vets, add a visit to a pet (choosing the vet), then open *Veterinarians* to expand the upcoming visits and *Invoices* to see the invoice created for it. A few demo visits (and their invoices) are preloaded. To generate an error, open `/petclinic/error-trigger` or call `/petclinic/api/trigger-error`.
 
 ### 4. See the result in Kibana
 
@@ -168,7 +176,7 @@ helm/elastic-petclinic-edot/
     ├── frontend/    configmap (Envoy), deployment (Envoy + static), service
     ├── rest/        deployment (Java, operator-instrumented), service
     ├── visits/      deployment (.NET, operator-instrumented), service
-    ├── notification/ deployment (Go)
+    ├── notification/ deployment (Go), service (notifications API)
     ├── billing/     deployment (Python, operator-instrumented), service
     ├── chaos/       deployment (Python, operator-instrumented), service (optional)
     ├── loadgen/     deployment (Locust, optional)
@@ -179,7 +187,9 @@ Render a single resource with, for example, `helm template x ./helm/elastic-petc
 
 ## Synthetic traffic
 
-The **loadgen** pod (Locust) starts with the chart and keeps generating a light, realistic load (3 users): it browses owners, vets and invoices, adds and deletes visits, pays an invoice now and then, and sometimes causes a 400/404/500. Dashboards, the service map, the notifications and the invoices are therefore never empty. Change or stop it with Helm:
+The **loadgen** pod (Locust) starts with the chart and keeps generating a light, realistic load: it browses owners, vets and invoices, adds and deletes visits, pays an invoice now and then, and sometimes causes a 400/404/500. Dashboards, the service map, the notifications and the invoices are therefore never empty.
+
+**Default:** the test starts on its own with **3 users**, spawned at 1 user per second, and runs forever. Every 10 minutes (`loadgen.closeAllInterval`) it pays and deletes every invoice and deletes every visit, so the data does not grow. **To change it** use the Locust UI (below) while it runs, or Helm to make it permanent:
 
 ```bash
 helm upgrade elastic-petclinic-edot ./helm/elastic-petclinic-edot --reuse-values --set loadgen.users=10   # more load
@@ -189,7 +199,7 @@ kubectl logs -f deploy/loadgen -n petclinic                       # live statist
 
 Every Locust virtual user behaves like a **different browser user**: its own user agent / browser / OS / language, public client IP (`X-Forwarded-For`), session id and tab id, and a W3C `traceparent` on each API call. The matching browser span is exported to `/otel/v1/traces` with the same resource attributes as the EDOT browser SDK (`browser.*`, `user_agent.original`, `session.id`, ...), so traces start in `petclinic.frontend` like the ones of the real Angular app. See [`loadgen-locust/browser.py`](./loadgen-locust/browser.py). Every page load also exports the `browser.navigation_timing` and `browser.web_vital` (fcp, lcp, cls, inp) log events of the EDOT browser SDK to `/otel/v1/logs` (synthetic values, slower on mobile), which populate the *[RUM OTel] Page Load & WebVitals* dashboard. `BROWSER_TELEMETRY=false` turns the span and log export off, `PUBLIC_URL` sets the `url.full` host (default `http://petclinic.test`).
 
-The **Locust web UI** is on by default (`loadgen.webUi=true`). The test starts on its own with `loadgen.users` users, and you can change the number of users and the spawn rate while it runs, stop it, restart it and see live charts. It is served under `/locust/` and the frontend proxy (Envoy) routes that path to the `loadgen` Service, so it is reachable on the same hostname as the app, through whatever proxy you put in front of the frontend:
+The **Locust web UI** is on by default (`loadgen.webUi=true`). From the **New** button (or the *Edit* link) you change the number of users and the spawn rate while the test runs, and you can stop it, restart it and see live charts. A change made in the UI lasts until the pod restarts, then `loadgen.users` applies again. It is served under `/locust/` and the frontend proxy (Envoy) routes that path to the `loadgen` Service, so it is reachable on the same hostname as the app, through whatever proxy you put in front of the frontend:
 
 ```
 http://<your-hostname>/locust/
@@ -201,7 +211,7 @@ helm upgrade elastic-petclinic-edot ./helm/elastic-petclinic-edot --reuse-values
 
 ## Chaos: break things on purpose
 
-The **Chaos** page of the app (`/petclinic/chaos`, entry "Chaos" in the menu) has a switch for every failure you can inject, grouped by service. It is meant for demos: switch a failure on, watch it appear in Kibana (alerts, SLOs, traces, logs, service map), switch it off.
+The **Chaos** page of the app (`/petclinic/chaos`, entry "Chaos" in the menu) has a switch for every failure you can inject, grouped by service. It is meant for demos: switch a failure on, watch it appear in Kibana (alerts, SLOs, traces, logs, service map), switch it off. The same page also changes the **log level** of each service without restarting it, see [Log level at runtime](#log-level-at-runtime).
 
 The switches are feature flags kept by the **chaos** service (state in Redis, API under `/petclinic/api/chaos`, routed by Envoy). Every other service polls `GET /petclinic/api/chaos/flags` every 3 s (the browser every 5 s, the Chaos page every 3 s), keeps the last known state if the chaos service is unreachable and starts with everything **off**: nothing is injected unless you switch it on. Each injected effect writes a `CHAOS <flag> active: ...` warning in the log of the service (at most once every 10 s per flag), so the cause is easy to find from the logs.
 
@@ -235,6 +245,17 @@ Things to know:
 - **No authentication**: anyone who can reach the app can break it. Do not expose the demo publicly with `chaos.enabled=true`; set `chaos.enabled=false` to remove the service, the route and the polling.
 - The same API can be called by hand, for example `curl -X PUT -H 'Content-Type: application/json' -d '{"enabled":true,"param":3000}' <url>/petclinic/api/chaos/flags/rest.latency`.
 
+### Log level at runtime
+
+The **Log level** section of the Chaos page sets the minimum level that `rest`, `visits`, `billing` and `visit-notification` log (DEBUG, INFO, WARN or ERROR), without restarting them. It works in both directions: lower it to ERROR to silence a noisy service, raise it to DEBUG to see more detail while you investigate. The services pick the change up within a few seconds (same polling as the flags). **Default** removes the override and restores exactly the level the service was configured with (`LOG_LEVEL`, `appsettings.json` or `application.properties`). *Reset log levels* does it for all the services; *Turn everything off* only resets the flags.
+
+The change applies to everything the service logs, both on its stdout and on the logs exported to Elastic. Each change is logged by the service itself as `LOGLEVEL <service> set to DEBUG (was default)`. Like the flags, it can be called by hand:
+
+```bash
+curl -X PUT -H 'Content-Type: application/json' -d '{"level":"DEBUG"}' <url>/petclinic/api/chaos/log-levels/rest
+curl -X PUT -H 'Content-Type: application/json' -d '{"level":null}'    <url>/petclinic/api/chaos/log-levels/rest   # back to default
+```
+
 ## Configuration
 
 Everything cluster-specific lives in [`helm/elastic-petclinic-edot/values.yaml`](./helm/elastic-petclinic-edot/values.yaml). Override with `--set` or `-f my-values.yaml`, then `helm upgrade elastic-petclinic-edot ./helm/elastic-petclinic-edot ...`.
@@ -252,7 +273,7 @@ Everything cluster-specific lives in [`helm/elastic-petclinic-edot/values.yaml`]
 | `mysql.url` | `""` | JDBC url (empty = the in-cluster `mysql` service) |
 | `mysql.password` / `.image` / `.storage` | `petclinic` / `mysql:8.4` / `1Gi` | Demo password (change it), image and PVC size |
 | `visits.seedData` | `true` | Load a few demo visits when Redis is empty |
-| `visits.dotnetRuntime` | `""` | .NET auto-instrumentation runtime. Leave empty: the image picks the profiler for its own architecture. Only set `linux-musl-x64` (or `linux-musl-arm64`) if you switch to an Alpine base image |
+| `visits.dotnetRuntime` | `""` | .NET auto-instrumentation runtime. Leave empty: the image picks the profiler for its own architecture. Set `linux-musl-x64` (or `linux-musl-arm64`) if you switch to an Alpine base image |
 | `redis.image` / `.storage` | `redis:7-alpine` / `1Gi` | Redis for visits and invoices (append-only file on a PVC) |
 | `kafka.retentionHours` | `2` | Kafka deletes messages older than this (and anything beyond 256 MiB), consumed or not; it never deletes on consumption. Only applies after a restart of the `kafka` pod (`OnDelete` update strategy) |
 | `kafka.image` / `.topic` / `.storage` | `apache/kafka:3.9.1` / `visits.created` / `2Gi` | Single-node Kafka (KRaft); log directory on a PVC |
@@ -261,9 +282,9 @@ Everything cluster-specific lives in [`helm/elastic-petclinic-edot/values.yaml`]
 | `loadgen.closeAllInterval` | `600` | Seconds between two sweeps that close every visit of every vet (invoice paid and deleted, then the visit deleted), so the data does not grow forever; `0` = never |
 | `loadgen.errorWeight` / `.webUi` | `1` / `true` | Weight of the on-purpose 500 error task (0 = never); `true` (default) enables the Locust UI on port 8089 (Service `loadgen`) |
 
-Less common settings are not in `values.yaml` but can still be overridden, because the templates have defaults: `<service>.serviceName` (the `service.name` in Kibana: `petclinic.frontend`, `petclinic.frontend-proxy`, `petclinic.rest`, `petclinic.visits`, `petclinic.visit-notification`, `petclinic.billing`, `petclinic.chaos`), `<service>.image.pullPolicy` (`Always`; use `IfNotPresent` for images loaded with `minikube image load`), `notification.logLevel` and `billing.logLevel` (`debug`), `frontend.restHost` / `.restPort` (`rest.<namespace>.svc.cluster.local` / `80`), `loadgen.spawnRate` / `.runTime` (`1` / forever), `mysql.database` / `.username` / `.rootPassword`, and `redis|kafka|mysql.storageClassName` (cluster default).
+Less common settings are not in `values.yaml` but can still be overridden, because the templates have defaults: `<service>.serviceName` (the `service.name` in Kibana: `petclinic.frontend`, `petclinic.frontend-proxy`, `petclinic.rest`, `petclinic.visits`, `petclinic.visit-notification`, `petclinic.billing`, `petclinic.chaos`), `<service>.image.pullPolicy` (`Always`; use `IfNotPresent` for images loaded with `minikube image load`), `notification.logLevel` and `billing.logLevel` (`debug`), `notification.retention` (how long the Notifications page keeps them, `1h`), `frontend.restHost` / `.restPort` (`rest.<namespace>.svc.cluster.local` / `80`), `loadgen.spawnRate` / `.runTime` (`1` / forever), `mysql.database` / `.username` / `.rootPassword`, and `redis|kafka|mysql.storageClassName` (cluster default).
 
-Envoy's configuration is rendered by Helm into the `frontend-config` ConfigMap ([template](./helm/elastic-petclinic-edot/templates/frontend/configmap.yaml)); changing a value rolls the pod automatically. Routes: `/otel/` → collector (not traced), `/petclinic/api/visits` and `/petclinic/api/owners/{id}/pets/{id}/visits` → `visits` (traced), `/petclinic/api/invoices` → `billing` (traced), `/petclinic/api/chaos` → `chaos` (traced), `/petclinic/api/` and `/petclinic/actuator/` → `rest` (traced), everything else → static nginx.
+Envoy's configuration is rendered by Helm into the `frontend-config` ConfigMap ([template](./helm/elastic-petclinic-edot/templates/frontend/configmap.yaml)); changing a value rolls the pod automatically. Routes: `/otel/` → collector (not traced), `/petclinic/api/visits` and `/petclinic/api/owners/{id}/pets/{id}/visits` → `visits` (traced), `/petclinic/api/invoices` → `billing` (traced), `/petclinic/api/notifications` → `visit-notification` (traced), `/petclinic/api/chaos` → `chaos` (traced), `/petclinic/api/` and `/petclinic/actuator/` → `rest` (traced), everything else → static nginx.
 
 > Envoy creates an upstream CLIENT span for each proxied request: that is what makes the `frontend-proxy → rest` edge appear in the service map. Span names are not ID-normalised (`/owners/{id}`).
 
@@ -424,12 +445,9 @@ helm upgrade elastic-petclinic-edot ./helm/elastic-petclinic-edot \
 | Symptom | What to check |
 |---|---|
 | `503`/`502` on `/petclinic/api/` | `rest` pod not Ready yet (it takes ~1–2 min), or wrong `frontend.restHost`. Logs: `kubectl logs deploy/frontend -c envoy -n petclinic` |
-| `exec format error` in a pod | The image has no variant for the node architecture: check with `docker buildx imagetools inspect <image>:<tag>` (the images built by `./build.sh` are multi-arch) |
-| Every log line appears twice (`filelogreceiver.otel` and `generic.otel`) | Apply the collector override, see [Log collection](#log-collection-each-log-once) |
 | New image not picked up | Use a new tag, or `kubectl rollout restart deployment/frontend -n petclinic` |
 | No browser telemetry in Kibana | `frontend.otelCollectorHost` must match the collector service (`kubectl get svc -n opentelemetry-operator-system`); check the browser console for failed `/otel/v1/...` calls |
 | No invoices after adding a visit | `kubectl logs deploy/billing -n petclinic` (waits for `redis` and `kafka`); the Invoices page is served by the billing service through `/petclinic/api/invoices` |
-| `billing` in `CrashLoopBackOff` with an `ImportError` | The operator puts its own `opentelemetry` and `typing_extensions` first on `PYTHONPATH`: the libraries pinned in [`billing-python/requirements.txt`](./billing-python/requirements.txt) (`fastapi`, `anyio`, no `opentelemetry-*`) must stay compatible with them |
 | No notification line after adding a visit | `kubectl logs deploy/visit-notification -n petclinic` (waits for `kafka`); the visits log says `Published visit.created ...` or the Kafka error |
 | Visits missing / `502` on `/petclinic/api/visits` | `kubectl get pods -n petclinic` (`visits` waits for `redis`); logs: `kubectl logs deploy/visits -n petclinic` |
 | No backend telemetry | The `Instrumentation` resource `elastic-instrumentation` must exist in `opentelemetry-operator-system` with `java`, `dotnet` and `python` sections (`kubectl get instrumentation -A`) |

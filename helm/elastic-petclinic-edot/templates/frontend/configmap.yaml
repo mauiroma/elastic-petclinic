@@ -88,6 +88,13 @@ data:
                                   - tag: peer.service
                                     literal: { value: {{ .Values.chaos.serviceName | default "petclinic.chaos" | quote }} }
 {{- end }}
+                            # Notifications of the last hour -> visit-notification service (traced)
+                            - match: { prefix: "/petclinic/api/notifications" }
+                              route: { cluster: visit-notification }
+                              tracing:
+                                custom_tags:
+                                  - tag: peer.service
+                                    literal: { value: {{ .Values.notification.serviceName | default "petclinic.visit-notification" | quote }} }
                             # Invoices -> billing service (traced)
                             - match: { prefix: "/petclinic/api/invoices" }
                               route: { cluster: billing }
@@ -162,6 +169,17 @@ data:
                   - endpoint:
                       address:
                         socket_address: { address: {{ printf "billing.%s.svc.cluster.local" .Values.namespace | quote }}, port_value: 80 }
+        - name: visit-notification
+          type: STRICT_DNS
+          dns_lookup_family: V4_ONLY
+          connect_timeout: 2s
+          load_assignment:
+            cluster_name: visit-notification
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: { address: {{ printf "visit-notification.%s.svc.cluster.local" .Values.namespace | quote }}, port_value: 80 }
 {{- if .Values.chaos.enabled }}
         - name: chaos
           type: STRICT_DNS

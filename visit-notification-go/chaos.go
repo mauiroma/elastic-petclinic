@@ -4,6 +4,9 @@
 // This file polls it every 3 s and keeps the LAST KNOWN state on any error (initially: every flag off), so a missing or
 // broken chaos service never affects the consumer. With CHAOS_URL unset, chaos is fully disabled.
 //
+// The same answer carries "logLevels": {"notification": "DEBUG"|"INFO"|"WARN"|"ERROR"|null}: the log level of this service,
+// changed at runtime from the Chaos page (null = the level of the LOG_LEVEL variable, i.e. the startup level).
+//
 // Flags of this service:
 //
 //	notification.slow         (ms, default 2000)  delay the processing of every message
@@ -139,7 +142,8 @@ func refreshChaos(ctx context.Context, client *http.Client, endpoint string) {
 		return
 	}
 	var body struct {
-		Flags []flagPayload `json:"flags"`
+		Flags     []flagPayload   `json:"flags"`
+		LogLevels json.RawMessage `json:"logLevels"` // decoded apart: a bad value here must not drop the flags
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		slog.Debug("chaos poll returned invalid json, keeping the last known state", "error", err)
@@ -171,6 +175,77 @@ func refreshChaos(ctx context.Context, client *http.Client, endpoint string) {
 		}
 	}
 	chaosFlags.Store(&next)
+
+	if override, ok := parseLogLevel(body.LogLevels); ok {
+		applyLogLevel(override)
+	}
+}
+
+// ---- Runtime log level -----------------------------------------------------------------------------------------
+
+const logLevelKey = "notification" // this service in "logLevels"
+
+var currentOverride *slog.Level // only touched by the poller goroutine
+
+// parseLogLevel reads this service's entry of "logLevels". ok=false means "unusable payload, keep the current level";
+// a missing field / key or null is a valid "no override" (nil, true).
+func parseLogLevel(raw json.RawMessage) (*slog.Level, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	var levels map[string]*string
+	if err := json.Unmarshal(raw, &levels); err != nil {
+		return nil, false
+	}
+	name := levels[logLevelKey]
+	if name == nil {
+		return nil, true
+	}
+	var lvl slog.Level
+	switch strings.ToUpper(strings.TrimSpace(*name)) {
+	case "DEBUG":
+		lvl = slog.LevelDebug
+	case "INFO":
+		lvl = slog.LevelInfo
+	case "WARN", "WARNING":
+		lvl = slog.LevelWarn
+	case "ERROR":
+		lvl = slog.LevelError
+	default:
+		slog.Debug("chaos poll returned an unknown log level, keeping the current one", "level", *name)
+		return nil, false
+	}
+	return &lvl, true
+}
+
+// applyLogLevel sets (or, with nil, removes) the runtime override of the log level. nil restores exactly baseLevel.
+// The WARN line is written before a stricter level is applied and after a more verbose one, so it is always visible.
+func applyLogLevel(override *slog.Level) {
+	same := (override == nil && currentOverride == nil) || (override != nil && currentOverride != nil && *override == *currentOverride)
+	if same {
+		return
+	}
+	target := baseLevel
+	if override != nil {
+		target = *override
+	}
+	var msg string
+	switch {
+	case override == nil:
+		msg = "LOGLEVEL " + logLevelKey + " back to default"
+	case currentOverride == nil:
+		msg = "LOGLEVEL " + logLevelKey + " set to " + override.String() + " (was default)"
+	default:
+		msg = "LOGLEVEL " + logLevelKey + " set to " + override.String() + " (was " + currentOverride.String() + ")"
+	}
+	currentOverride = override
+	if target > logLevel.Level() { // stricter: say it first, or the message would be filtered out
+		slog.Warn(msg)
+		logLevel.Set(target)
+		return
+	}
+	logLevel.Set(target)
+	slog.Warn(msg)
 }
 
 // chaosDelay sleeps for the notification.slow parameter (ms) while the flag is on. It runs inside the processing span.

@@ -53,6 +53,7 @@
           <span *ngIf="!upcomingCount.get(vet.id)" class="text-muted">none</span>
         </td>
         <td>
+          <button class="btn btn-default" (click)="gotoNotifications(vet)">Notifications</button>
           <button class="btn btn-default" (click)="editVet(vet)">Edit Vet</button>
           <button class="btn btn-default" (click)="deleteVet(vet)">Delete Vet</button>
         </td>

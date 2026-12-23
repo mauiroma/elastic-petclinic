@@ -17,6 +17,11 @@ builder.Services.AddSingleton<VisitEvents>();
 
 // Chaos flags (Chaos page of the app): faults switched on/off at runtime. Disabled when CHAOS_URL is not set.
 builder.Services.AddSingleton<ChaosFlags>();
+// Runtime log level (Chaos page): an empty configuration source added last, filled by ChaosLogLevel
+var logLevelSource = new LogLevelOverrideSource();
+((IConfigurationBuilder)builder.Configuration).Add(logLevelSource);
+builder.Services.AddSingleton(logLevelSource);
+builder.Services.AddSingleton<ChaosLogLevel>();
 builder.Services.AddSingleton<ChaosEffects>();
 builder.Services.AddHostedService<ChaosPoller>();
 builder.Services.AddHostedService<ChaosResources>();

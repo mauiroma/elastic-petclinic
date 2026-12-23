@@ -23,6 +23,34 @@
 
     <p *ngIf="!loaded && !error" class="text-muted">Loading the flags…</p>
 
+    <div class="panel panel-default chaos-group chaos-loglevels" *ngIf="loaded">
+      <div class="panel-heading">
+        <strong>Log level</strong>
+        <span class="label pull-right" [ngClass]="overriddenLogCount > 0 ? 'label-warning' : 'label-default'">
+          {{ overriddenLogCount }} overridden
+        </span>
+      </div>
+      <div class="panel-body">
+        <p class="text-muted">
+          Changes the minimum level a service logs, without restarting it.
+          The services pick it up within a few seconds.
+        </p>
+        <div class="chaos-loglevel-row" *ngFor="let s of logServices">
+          <label class="chaos-loglevel-name" [attr.for]="'loglevel-' + s.service">{{ s.label }}</label>
+          <select class="form-control input-sm chaos-loglevel-select" [id]="'loglevel-' + s.service"
+                  [value]="logLevelOf(s.service)" [disabled]="isLogBusy(s.service)"
+                  (change)="onLogLevel(s.service, $any($event.target).value)">
+            <option value="" [selected]="logLevelOf(s.service) === ''">Default (as configured)</option>
+            <option *ngFor="let l of levels" [value]="l" [selected]="logLevelOf(s.service) === l">{{ l }}</option>
+          </select>
+          <span class="label label-warning" *ngIf="logLevelOf(s.service)">overridden</span>
+        </div>
+        <button class="btn btn-default btn-sm" (click)="resetLogLevels()" [disabled]="resettingLogs || overriddenLogCount === 0">
+          Reset log levels
+        </button>
+      </div>
+    </div>
+
     <div class="panel panel-default chaos-group" *ngFor="let g of groups; trackBy: trackGroup">
       <div class="panel-heading">
         <strong>{{ g.label }}</strong>

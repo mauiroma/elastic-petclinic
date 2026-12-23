@@ -2,7 +2,7 @@ import {ChangeDetectorRef, Component, OnDestroy, OnInit} from '@angular/core';
 import {HttpErrorResponse} from '@angular/common/http';
 import {EMPTY, Subject, timer} from 'rxjs';
 import {catchError, finalize, switchMap, takeUntil} from 'rxjs/operators';
-import {ChaosFlag} from '../chaos';
+import {ChaosFlag, LOG_LEVEL_SERVICES, LOG_LEVELS, LogLevel, LogLevels} from '../chaos';
 import {ChaosService} from '../chaos.service';
 import {ChaosFlagsService} from '../chaos-flags.service';
 
@@ -34,6 +34,13 @@ export class ChaosComponent implements OnInit, OnDestroy {
   error = '';
   loaded = false;
   resetting = false;
+  readonly logServices = LOG_LEVEL_SERVICES;
+  readonly levels = LOG_LEVELS;
+  /** Log level override of each service as the server reports it (null = as configured) */
+  logLevels: LogLevels = {};
+  resettingLogs = false;
+  /** Services whose log level is being sent: the auto-refresh must not overwrite them */
+  private logBusy = new Set<string>();
 
   private flags = new Map<string, ChaosFlag>();
   /** Inputs edited by the user and not applied yet: the auto-refresh must not overwrite them */
@@ -48,17 +55,18 @@ export class ChaosComponent implements OnInit, OnDestroy {
 
   ngOnInit() {
     timer(0, 3000).pipe(
-      switchMap(() => this.chaos.getFlags().pipe(catchError((e: HttpErrorResponse) => {
+      switchMap(() => this.chaos.getState().pipe(catchError((e: HttpErrorResponse) => {
         this.error = this.describe(e);
         this.refreshView();
         return EMPTY;
       }))),
       takeUntil(this.destroy$)
-    ).subscribe(flags => {
+    ).subscribe(state => {
       this.error = '';
       this.loaded = true;
-      this.merge(flags);
-      this.appFlags.publish(flags);
+      this.mergeLogLevels(state.logLevels);
+      this.merge(state.flags);
+      this.appFlags.publish(state.flags);
     });
   }
 
@@ -112,6 +120,59 @@ export class ChaosComponent implements OnInit, OnDestroy {
     if (flag.enabled && this.dirty.has(flag.key)) {
       this.send(flag, true);
     }
+  }
+
+  /** Value of the select of a service: '' stands for "as configured" */
+  logLevelOf(service: string): string {
+    return this.logLevels[service] ?? '';
+  }
+
+  isLogBusy(service: string): boolean {
+    return this.logBusy.has(service);
+  }
+
+  get overriddenLogCount(): number {
+    return this.logServices.filter(s => this.logLevels[s.service]).length;
+  }
+
+  /** The select changed: applies the level right away */
+  onLogLevel(service: string, value: string) {
+    const level = (value || null) as LogLevel | null;
+    const previous = this.logLevels[service] ?? null;
+    this.logLevels = {...this.logLevels, [service]: level}; // optimistic: the answer of the server wins
+    this.logBusy.add(service);
+    this.chaos.setLogLevel(service, level).pipe(finalize(() => {
+      this.logBusy.delete(service);
+      this.refreshView();
+    })).subscribe({
+      next: updated => {
+        this.error = '';
+        this.logLevels = {...this.logLevels, [service]: updated.level};
+      },
+      error: (e: HttpErrorResponse) => {
+        this.logLevels = {...this.logLevels, [service]: previous};
+        this.error = this.describe(e);
+      }
+    });
+  }
+
+  resetLogLevels() {
+    this.resettingLogs = true;
+    this.chaos.resetLogLevels().pipe(finalize(() => { this.resettingLogs = false; this.refreshView(); })).subscribe({
+      next: levels => {
+        this.error = '';
+        this.logLevels = {...levels};
+      },
+      error: (e: HttpErrorResponse) => this.error = this.describe(e)
+    });
+  }
+
+  private mergeLogLevels(incoming: LogLevels) {
+    const merged: LogLevels = {};
+    for (const s of this.logServices) {
+      merged[s.service] = this.logBusy.has(s.service) ? (this.logLevels[s.service] ?? null) : (incoming[s.service] ?? null);
+    }
+    this.logLevels = merged;
   }
 
   resetAll() {

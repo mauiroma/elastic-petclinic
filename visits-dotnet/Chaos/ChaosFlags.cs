@@ -21,8 +21,13 @@ public sealed class ChaosFlags
     private readonly ILogger<ChaosFlags> _logger;
     private volatile IReadOnlyDictionary<string, FlagState> _state = new Dictionary<string, FlagState>();
 
+    private volatile string? _logLevel;
+
     /// <summary>URL of the flags endpoint, or null when chaos is disabled (CHAOS_URL not set).</summary>
     public string? Url { get; }
+
+    /// <summary>Log level requested for this service (<c>logLevels.visits</c>: DEBUG, INFO, WARN, ERROR), null = the startup configuration.</summary>
+    public string? LogLevelOverride => _logLevel;
 
     public ChaosFlags(IConfiguration config, ILogger<ChaosFlags> logger)
     {
@@ -51,8 +56,15 @@ public sealed class ChaosFlags
             next[key] = new FlagState(enabled, param);
         }
 
+        // logLevels is optional (an older chaos service does not send it): missing, not an object or null = no override
+        string? logLevel = null;
+        if (doc.RootElement.TryGetProperty("logLevels", out var levels) && levels.ValueKind == JsonValueKind.Object
+            && levels.TryGetProperty("visits", out var level) && level.ValueKind == JsonValueKind.String)
+            logLevel = level.GetString();
+
         var previous = _state;
         _state = next;   // flags missing from the response are OFF
+        _logLevel = logLevel;
 
         foreach (var (key, now) in next)
         {
