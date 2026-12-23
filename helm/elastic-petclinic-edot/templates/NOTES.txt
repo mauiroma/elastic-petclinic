@@ -1,4 +1,4 @@
-elastic-petclinic-edot {{ if .Release.IsInstall }}installed{{ else }}upgraded (revision {{ .Release.Revision }}){{ end }} in namespace "{{ .Values.namespace }}".
+{{ .Release.Name }} {{ if .Release.IsInstall }}installed{{ else }}upgraded (revision {{ .Release.Revision }}){{ end }} in namespace "{{ .Values.namespace }}".
 
   kubectl get pods -n {{ .Values.namespace }} -w     # wait until everything is Ready (~2 min)
 {{- if eq .Values.frontend.service.type "NodePort" }}
@@ -21,9 +21,7 @@ External nginx (publish the app on its OWN hostname: it uses absolute paths /pet
 
 Then browse http://<your-hostname>/petclinic/   (do not expose the REST service)
 
-Without nginx (minikube):
-  minikube service frontend -n {{ .Values.namespace }} --url        # then browse <url>/petclinic/
-  or http://<node-ip>:{{ .Values.frontend.service.nodePort }}/petclinic/
+Without nginx, on a local cluster: ./open-frontend.sh   # port-forward + browser on http://localhost:8080/petclinic/
 {{- else }}
 
 Frontend service type is {{ .Values.frontend.service.type }}: kubectl get svc frontend -n {{ .Values.namespace }}
