@@ -1,0 +1,62 @@
+{{- if .Values.chaos.enabled }}
+# chaos (Python / FastAPI): feature flags that switch failures of the other services on/off, state in Redis.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chaos
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: chaos
+    chart: "{{ .Chart.Name }}-{{ .Chart.Version }}"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chaos
+  template:
+    metadata:
+      labels:
+        app: chaos
+      annotations:
+        # OpenTelemetry Operator auto-instrumentation for Python (same Instrumentation resource as the other services)
+        instrumentation.opentelemetry.io/inject-python: "opentelemetry-operator-system/elastic-instrumentation"
+    spec:
+      initContainers:
+        - name: wait-for-redis
+          image: busybox:1.37
+          command: ["sh", "-c", "until nc -z redis 6379; do echo waiting for redis; sleep 2; done"]
+      containers:
+        - name: chaos
+          image: "{{ .Values.chaos.image.repository }}:{{ .Values.chaos.image.tag }}"
+          imagePullPolicy: {{ .Values.chaos.image.pullPolicy | default "Always" }}
+          ports:
+            - containerPort: 8080
+          env:
+            - name: REDIS_URL
+              value: "redis:6379"
+            - name: LOG_LEVEL
+              value: {{ .Values.chaos.logLevel | default "info" | quote }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.chaos.serviceName | default "petclinic.chaos" | quote }}
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "deployment.environment={{ .Values.environment }}"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "25m"
+            limits:
+              memory: "192Mi"
+              cpu: "200m"
+{{- end }}

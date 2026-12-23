@@ -60,6 +60,18 @@ spec:
               value: "true"
             - name: KAFKA_NUM_PARTITIONS
               value: "1"
+            # Kafka does NOT delete a message when it is consumed: it deletes old log segments by age / size.
+            # The active segment is never deleted, so segments are rolled often (hourly, or at 16 MiB).
+            - name: KAFKA_LOG_RETENTION_HOURS
+              value: {{ .Values.kafka.retentionHours | default 2 | quote }}
+            - name: KAFKA_LOG_RETENTION_BYTES
+              value: "268435456"
+            - name: KAFKA_LOG_ROLL_HOURS
+              value: "1"
+            - name: KAFKA_LOG_SEGMENT_BYTES
+              value: "16777216"
+            - name: KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS
+              value: "60000"
             - name: KAFKA_HEAP_OPTS
               value: "-Xms256m -Xmx512m"
           readinessProbe:

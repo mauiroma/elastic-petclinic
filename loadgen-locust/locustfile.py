@@ -4,28 +4,43 @@ so every request produces a full distributed trace: Envoy -> rest / visits -> Re
 Environment:
   LOCUST_HOST         base URL of the frontend (default http://frontend)
   ERROR_RATE_WEIGHT   weight of the on-purpose error task (default 1, 0 = never)
+  BROWSER_TELEMETRY   true (default): also export the browser spans of every user, see browser.py
+  CLOSE_ALL_INTERVAL  seconds between two "close everything" sweeps (default 600, 0 = never): every visit gets its
+                      invoice paid and deleted, then the visit is deleted, so the data does not grow forever
 """
 import os
 import random
+import time
 from datetime import date, timedelta
 
 from locust import HttpUser, between, task
 
+from browser import BrowserSession
+
 API = "/petclinic/api"
 DESCRIPTIONS = ["Annual checkup", "Vaccination", "Dental cleaning", "Skin check", "Follow-up", "X-ray", "Deworming"]
 ERROR_WEIGHT = int(os.getenv("ERROR_RATE_WEIGHT", "1"))
+CLOSE_ALL_INTERVAL = int(os.getenv("CLOSE_ALL_INTERVAL", "600"))
+
+# Shared by all the virtual users, so a sweep runs once per interval and not once per user.
+_last_close_all = time.monotonic()
 
 
 class PetclinicUser(HttpUser):
     wait_time = between(1, 5)
 
     def on_start(self):
+        # Every virtual user is a different "browser" (user agent, IP, session, tab) and exports its browser spans.
+        self.client = BrowserSession(base_url=self.host, request_event=self.environment.events.request,
+                                     user=self, pool_manager=self.pool_manager)
         self.created_visits: list[int] = []
         self.owners: list[dict] = []
         self.vets: list[dict] = []
+        self._last_refresh = 0.0
         self.refresh_reference_data()
 
     def refresh_reference_data(self):
+        self._last_refresh = time.monotonic()
         with self.client.get(f"{API}/owners", name="GET /owners", catch_response=True) as r:
             if r.status_code == 200:
                 self.owners = r.json()
@@ -37,7 +52,14 @@ class PetclinicUser(HttpUser):
             else:
                 r.failure(f"vets: {r.status_code}")
 
+    def ensure_reference_data(self):
+        """Reload owners/vets when they are missing (e.g. the REST service was not ready at start-up), at most every 10s."""
+        if (self.owners and self.vets) or time.monotonic() - self._last_refresh < 10:
+            return
+        self.refresh_reference_data()
+
     def random_pet(self):
+        self.ensure_reference_data()
         pets = [(o, p) for o in self.owners for p in (o.get("pets") or [])]
         return random.choice(pets) if pets else (None, None)
 
@@ -116,10 +138,52 @@ class PetclinicUser(HttpUser):
 
     @task(2)
     def cleanup_visits(self):
-        """Delete the visits created by this user, so the demo data does not grow forever."""
+        """Delete the visits created by this user, and pay + close their invoices, so the demo data does not grow forever."""
         if len(self.created_visits) > 3:
             visit_id = self.created_visits.pop(0)
-            self.client.delete(f"{API}/visits/{visit_id}", name="DELETE /visits/{id}")
+            with self.client.delete(f"{API}/visits/{visit_id}", name="DELETE /visits/{id}", catch_response=True) as r:
+                if r.status_code == 404:  # already closed by the periodic sweep
+                    r.success()
+            with self.client.get(f"{API}/invoices", params={"visitId": visit_id}, name="GET /invoices?visitId",
+                                 catch_response=True) as r:
+                if r.status_code != 200:
+                    r.failure(f"invoices: {r.status_code}")
+                    return
+                invoices = r.json()
+            for invoice in invoices:
+                # The visit is over: the invoice is settled (paid) and then closed (deleted, it stays in the totals).
+                if invoice["status"] != "paid":
+                    self.client.post(f"{API}/invoices/{invoice['id']}/pay", name="POST /invoices/{id}/pay")
+                self.client.delete(f"{API}/invoices/{invoice['id']}", name="DELETE /invoices/{id}")
+
+    @task(1)
+    def close_all_visits(self):
+        """Every CLOSE_ALL_INTERVAL seconds (one user at a time): for every vet, pay + delete the invoices of all its
+        visits and delete the visits (what the "Close all visits" button of the Veterinarians page does)."""
+        global _last_close_all
+        if CLOSE_ALL_INTERVAL <= 0 or time.monotonic() - _last_close_all < CLOSE_ALL_INTERVAL:
+            return
+        self.ensure_reference_data()
+        _last_close_all = time.monotonic()  # set before the first request: the other users skip this round
+        closed = 0
+        for vet in self.vets:
+            visits = self.client.get(f"{API}/visits", params={"vetId": vet["id"]}, name="GET /visits?vetId (sweep)")
+            invoices = self.client.get(f"{API}/invoices", params={"vetId": vet["id"]}, name="GET /invoices?vetId (sweep)")
+            if visits.status_code != 200 or invoices.status_code != 200:
+                continue
+            visit_ids = {v["id"] for v in visits.json()}
+            for invoice in invoices.json():
+                if invoice["visitId"] not in visit_ids:
+                    continue
+                if invoice["status"] != "paid":
+                    self.client.post(f"{API}/invoices/{invoice['id']}/pay", name="POST /invoices/{id}/pay")
+                self.client.delete(f"{API}/invoices/{invoice['id']}", name="DELETE /invoices/{id}")
+            for visit_id in visit_ids:
+                self.client.delete(f"{API}/visits/{visit_id}", name="DELETE /visits/{id}")
+                closed += 1
+        self.created_visits.clear()
+        _last_close_all = time.monotonic()
+        print(f"close-all sweep: {closed} visit(s) closed")
 
     @task(ERROR_WEIGHT)
     def trigger_error(self):

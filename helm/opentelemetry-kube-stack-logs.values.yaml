@@ -1,0 +1,28 @@
+# Override for the `opentelemetry-kube-stack` release (the EDOT collectors), NOT for the petclinic chart.
+#
+# Goal: no duplicated logs, and only logs from the `petclinic` namespace.
+#
+# The daemon collector reads the stdout of every container of the cluster with the `filelog` receiver. The services
+# instrumented with EDOT / the OpenTelemetry SDK (rest, visits, billing, visit-notification) already export their logs
+# over OTLP, so reading their stdout too would index every log line twice (`filelogreceiver.otel` + `generic.otel`).
+#
+#   * include:  only the pods of the `petclinic` namespace (pod log dirs are named <namespace>_<pod>_<uid>)
+#   * exclude:  the 4 instrumented services, which keep logging over OTLP only (service.name = petclinic.*)
+#
+# Still read from the container stdout (no agent in these images): frontend (Envoy), kafka, redis, loadgen.
+#
+# Lists are REPLACED by Helm (not merged), so these are the complete lists. Apply with:
+#   helm upgrade opentelemetry-kube-stack open-telemetry/opentelemetry-kube-stack --version 0.16.0 \
+#     -n opentelemetry-operator-system --reuse-values -f helm/opentelemetry-kube-stack-logs.values.yaml
+collectors:
+  daemon:
+    config:
+      receivers:
+        filelog:
+          include:
+            - /var/log/pods/petclinic_*/*/*.log
+          exclude:
+            - /var/log/pods/petclinic_rest-*/*/*.log
+            - /var/log/pods/petclinic_visits-*/*/*.log
+            - /var/log/pods/petclinic_billing-*/*/*.log
+            - /var/log/pods/petclinic_visit-notification-*/*/*.log

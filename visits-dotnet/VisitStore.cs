@@ -1,5 +1,6 @@
 using System.Globalization;
 using StackExchange.Redis;
+using VisitsService.Chaos;
 
 namespace VisitsService;
 
@@ -11,7 +12,7 @@ namespace VisitsService;
 ///   visits:pet:{petId}   set of ids of a pet
 ///   visits:vet:{vetId}   set of ids of a vet
 /// </summary>
-public class VisitStore(IConnectionMultiplexer redis, ILogger<VisitStore> logger)
+public class VisitStore(IConnectionMultiplexer redis, ILogger<VisitStore> logger, ChaosEffects chaos)
 {
     private IDatabase Db => redis.GetDatabase();
 
@@ -19,6 +20,7 @@ public class VisitStore(IConnectionMultiplexer redis, ILogger<VisitStore> logger
 
     public async Task<Visit> CreateAsync(VisitInput input)
     {
+        await chaos.BeforeRedisAsync();
         var id = (int)await Db.StringIncrementAsync("visit:seq");
         var visit = new Visit(id, input.PetId!.Value, input.VetId!.Value, input.Date!, input.Description!.Trim());
         var tx = Db.CreateTransaction();
@@ -26,6 +28,7 @@ public class VisitStore(IConnectionMultiplexer redis, ILogger<VisitStore> logger
         _ = tx.SetAddAsync("visits:all", id);
         _ = tx.SetAddAsync($"visits:pet:{visit.PetId}", id);
         _ = tx.SetAddAsync($"visits:vet:{visit.VetId}", id);
+        await chaos.BeforeRedisAsync();
         await tx.ExecuteAsync();
         logger.LogInformation("Created visit {VisitId} for pet {PetId} with vet {VetId} on {Date}", id, visit.PetId, visit.VetId, visit.Date);
         return visit;
@@ -33,6 +36,7 @@ public class VisitStore(IConnectionMultiplexer redis, ILogger<VisitStore> logger
 
     public async Task<Visit?> GetAsync(int id)
     {
+        await chaos.BeforeRedisAsync();
         var entries = await Db.HashGetAllAsync(Key(id));
         if (entries.Length == 0) { logger.LogDebug("Visit {VisitId} not found", id); return null; }
         return FromHash(id, entries);
@@ -55,6 +59,7 @@ public class VisitStore(IConnectionMultiplexer redis, ILogger<VisitStore> logger
             _ = tx.SetRemoveAsync($"visits:vet:{existing.VetId}", id);
             _ = tx.SetAddAsync($"visits:vet:{updated.VetId}", id);
         }
+        await chaos.BeforeRedisAsync();
         await tx.ExecuteAsync();
         logger.LogInformation("Updated visit {VisitId}", id);
         return updated;
@@ -69,6 +74,7 @@ public class VisitStore(IConnectionMultiplexer redis, ILogger<VisitStore> logger
         _ = tx.SetRemoveAsync("visits:all", id);
         _ = tx.SetRemoveAsync($"visits:pet:{existing.PetId}", id);
         _ = tx.SetRemoveAsync($"visits:vet:{existing.VetId}", id);
+        await chaos.BeforeRedisAsync();
         await tx.ExecuteAsync();
         logger.LogInformation("Deleted visit {VisitId}", id);
         return true;
@@ -79,11 +85,13 @@ public class VisitStore(IConnectionMultiplexer redis, ILogger<VisitStore> logger
         var setKey = petId is not null ? $"visits:pet:{petId}"
                    : vetId is not null ? $"visits:vet:{vetId}"
                    : "visits:all";
+        await chaos.BeforeRedisAsync();
         var ids = (await Db.SetMembersAsync(setKey)).Select(v => (int)v).ToArray();
         logger.LogDebug("Querying visits petId={PetId} vetId={VetId} upcoming={Upcoming}: {Count} candidate id(s) in {SetKey}", petId, vetId, upcoming, ids.Length, setKey);
 
         var batch = Db.CreateBatch();
         var tasks = ids.Select(id => batch.HashGetAllAsync(Key(id))).ToArray();
+        await chaos.BeforeRedisAsync();
         batch.Execute();
         var visits = new List<Visit>();
         for (var i = 0; i < ids.Length; i++)

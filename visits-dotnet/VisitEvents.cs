@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Confluent.Kafka;
+using VisitsService.Chaos;
 
 namespace VisitsService;
 
@@ -13,10 +14,12 @@ public sealed class VisitEvents : IDisposable
     private readonly IProducer<string, string>? _producer;
     private readonly string _topic;
     private readonly ILogger<VisitEvents> _logger;
+    private readonly ChaosEffects _chaos;
 
-    public VisitEvents(IConfiguration config, ILogger<VisitEvents> logger)
+    public VisitEvents(IConfiguration config, ILogger<VisitEvents> logger, ChaosEffects chaos)
     {
         _logger = logger;
+        _chaos = chaos;
         _topic = config["KAFKA_TOPIC"] ?? "visits.created";
         var servers = config["KAFKA_BOOTSTRAP_SERVERS"];
         if (string.IsNullOrWhiteSpace(servers))
@@ -60,6 +63,7 @@ public sealed class VisitEvents : IDisposable
 
         try
         {
+            _chaos.ThrowIfKafkaFail();   // flag visits.kafka-fail: caught below, the event is lost
             _logger.LogDebug("Publishing visit.created for visit {VisitId} to {Topic}: {Payload}", visit.Id, _topic, payload);
             var result = await _producer.ProduceAsync(_topic,
                 new Message<string, string> { Key = visit.VetId.ToString(), Value = payload });

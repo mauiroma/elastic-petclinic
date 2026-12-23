@@ -42,6 +42,16 @@ spec:
             {{- end }}
             - name: LOCUST_WEB_UI
               value: {{ .Values.loadgen.webUi | quote }}
+            {{- if .Values.loadgen.webUi }}
+            # Web UI: start the test right away with LOCUST_USERS / LOCUST_SPAWN_RATE; users and rate can then be changed from the UI
+            - name: LOCUST_AUTOSTART
+              value: "true"
+            # The UI lives under /locust so the frontend proxy (Envoy) can route it: http://<your-hostname>/locust/
+            - name: LOCUST_WEB_BASE_PATH
+              value: "/locust"
+            {{- end }}
+            - name: CLOSE_ALL_INTERVAL
+              value: {{ ternary .Values.loadgen.closeAllInterval 600 (hasKey .Values.loadgen "closeAllInterval") | quote }}
             - name: ERROR_RATE_WEIGHT
               value: {{ .Values.loadgen.errorWeight | quote }}
           resources:
@@ -51,4 +61,19 @@ spec:
             limits:
               memory: "256Mi"
               cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: loadgen
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: loadgen
+spec:
+  selector:
+    app: loadgen
+  ports:
+    - name: http
+      port: 8089
+      targetPort: 8089
 {{- end }}

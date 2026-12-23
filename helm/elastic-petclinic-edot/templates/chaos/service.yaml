@@ -1,0 +1,16 @@
+{{- if .Values.chaos.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: chaos
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: chaos
+spec:
+  selector:
+    app: chaos
+  ports:
+    - port: 80
+      targetPort: 8080
+  type: ClusterIP
+{{- end }}

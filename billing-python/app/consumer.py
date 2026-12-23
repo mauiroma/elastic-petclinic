@@ -17,6 +17,7 @@ try:
 except ImportError:  # running without the agent (local dev): no tracing
     propagate = trace = SpanKind = None
 
+from . import chaos
 from .pricing import CURRENCY, price_for
 from .store import InvoiceStore
 
@@ -103,8 +104,20 @@ def run(store: InvoiceStore, stop: threading.Event):
     })
     consumer.subscribe([topic])
     log.info("Waiting for visit events on %s", topic)
+    paused = False
     try:
         while not stop.is_set():
+            # chaos flag billing.consumer-pause: pause the assigned partitions but keep calling poll(), so the consumer
+            # stays in the group (no rebalance) and simply stops fetching: the lag builds up and is drained on resume
+            if chaos.consumer_paused():
+                assignment = consumer.assignment()
+                if assignment:
+                    consumer.pause(assignment)  # idempotent; repeated so a new assignment after a rebalance is paused too
+                    paused = True
+            elif paused:
+                consumer.resume(consumer.assignment())
+                paused = False
+                log.info("Consumer resumed")
             msg = consumer.poll(1.0)
             if msg is None:
                 continue
@@ -117,6 +130,9 @@ def run(store: InvoiceStore, stop: threading.Event):
                 try:
                     event = json.loads(msg.value())
                     log.debug("Event payload: %s", event)
+                    delay = chaos.invoice_delay_seconds()  # chaos flag billing.slow-invoice
+                    if delay:
+                        stop.wait(delay)
                     store.create(event["visitId"], build_invoice(event))
                 except (ValueError, KeyError) as e:
                     log.error("Discarding invalid event %r: %s", msg.value(), e)

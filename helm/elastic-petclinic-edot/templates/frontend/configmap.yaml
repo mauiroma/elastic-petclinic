@@ -57,6 +57,13 @@ data:
                               route: { cluster: otel_http, prefix_rewrite: "/" }
                               tracing:
                                 overall_sampling: { numerator: 0, denominator: HUNDRED }
+{{- if and .Values.loadgen.enabled .Values.loadgen.webUi }}
+                            # Locust web UI -> loadgen (served under /locust by Locust itself, see LOCUST_WEB_BASE_PATH). Not traced.
+                            - match: { prefix: "/locust" }
+                              route: { cluster: loadgen, timeout: 0s }
+                              tracing:
+                                overall_sampling: { numerator: 0, denominator: HUNDRED }
+{{- end }}
                             # Visits microservice (.NET): /visits and /owners/{id}/pets/{id}/visits (traced)
                             - match: { prefix: "/petclinic/api/visits" }
                               route: { cluster: visits }
@@ -72,6 +79,15 @@ data:
                                 custom_tags:
                                   - tag: peer.service
                                     literal: { value: {{ .Values.visits.serviceName | default "petclinic.visits" | quote }} }
+{{- if .Values.chaos.enabled }}
+                            # Chaos flags -> chaos service (traced)
+                            - match: { prefix: "/petclinic/api/chaos" }
+                              route: { cluster: chaos }
+                              tracing:
+                                custom_tags:
+                                  - tag: peer.service
+                                    literal: { value: {{ .Values.chaos.serviceName | default "petclinic.chaos" | quote }} }
+{{- end }}
                             # Invoices -> billing service (traced)
                             - match: { prefix: "/petclinic/api/invoices" }
                               route: { cluster: billing }
@@ -146,6 +162,32 @@ data:
                   - endpoint:
                       address:
                         socket_address: { address: {{ printf "billing.%s.svc.cluster.local" .Values.namespace | quote }}, port_value: 80 }
+{{- if .Values.chaos.enabled }}
+        - name: chaos
+          type: STRICT_DNS
+          dns_lookup_family: V4_ONLY
+          connect_timeout: 2s
+          load_assignment:
+            cluster_name: chaos
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: { address: {{ printf "chaos.%s.svc.cluster.local" .Values.namespace | quote }}, port_value: 80 }
+{{- end }}
+{{- if and .Values.loadgen.enabled .Values.loadgen.webUi }}
+        - name: loadgen
+          type: STRICT_DNS
+          dns_lookup_family: V4_ONLY
+          connect_timeout: 2s
+          load_assignment:
+            cluster_name: loadgen
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: { address: {{ printf "loadgen.%s.svc.cluster.local" .Values.namespace | quote }}, port_value: 8089 }
+{{- end }}
         - name: otel_http
           type: STRICT_DNS
           dns_lookup_family: V4_ONLY

@@ -1,4 +1,5 @@
-FROM eclipse-temurin:21-jdk-alpine AS build
+# The jar is architecture independent: build it once on the build host, no emulation
+FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk-alpine AS build
 
 WORKDIR /workspace
 COPY . .

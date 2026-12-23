@@ -4,7 +4,8 @@ ARG DOCKER_HUB="docker.io"
 ARG NGINX_VERSION="1.27-alpine"
 ARG NODE_VERSION="24-alpine"
 
-FROM $DOCKER_HUB/library/node:$NODE_VERSION AS build
+# The compiled SPA is static: build it once on the build host, no emulation
+FROM --platform=$BUILDPLATFORM $DOCKER_HUB/library/node:$NODE_VERSION AS build
 
 COPY . /workspace/
 

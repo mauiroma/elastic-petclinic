@@ -24,12 +24,13 @@ import {ChangeDetectorRef, Component, OnInit} from '@angular/core';
 import {Vet} from '../vet';
 import {VetService} from '../vet.service';
 import {Router} from '@angular/router';
-import { finalize } from 'rxjs/operators';
-import {forkJoin} from 'rxjs';
+import {concatMap, finalize, switchMap} from 'rxjs/operators';
+import {forkJoin, of} from 'rxjs';
 import {Visit} from '../../visits/visit';
 import {VisitService} from '../../visits/visit.service';
 import {PetService} from '../../pets/pet.service';
 import {Pet} from '../../pets/pet';
+import {InvoiceService} from '../../invoices/invoice.service';
 
 @Component({
   selector: 'app-vet-list',
@@ -48,18 +49,17 @@ export class VetListComponent implements OnInit {
   selectedVisits: Visit[] = [];
   selectedPets = new Map<number, Pet>();
   loadingVisits = false;
+  /** id of the vet whose visits are being closed */
+  closingVetId: number = null;
 
   constructor(private vetService: VetService, private router: Router, private cdr: ChangeDetectorRef,
-              private visitService: VisitService, private petService: PetService) {
+              private visitService: VisitService, private petService: PetService,
+              private invoiceService: InvoiceService) {
     this.vets = [];
   }
 
   ngOnInit() {
-    this.visitService.getUpcomingVisits().subscribe(visits => {
-      this.upcomingCount = new Map();
-      visits.forEach(v => this.upcomingCount.set(v.vetId, (this.upcomingCount.get(v.vetId) || 0) + 1));
-      this.cdr.detectChanges();
-    });
+    this.loadUpcomingCounts();
     this.vetService.getVets().pipe(
       finalize(() => {
         this.isVetDataReceived = true;
@@ -68,6 +68,45 @@ export class VetListComponent implements OnInit {
     ).subscribe(
       vets => { this.vets = vets; this.cdr.detectChanges(); },
       error => { this.errorMessage = error as any; this.cdr.detectChanges(); });
+  }
+
+  private loadUpcomingCounts() {
+    this.visitService.getUpcomingVisits().subscribe(visits => {
+      this.upcomingCount = new Map();
+      visits.forEach(v => this.upcomingCount.set(v.vetId, (this.upcomingCount.get(v.vetId) || 0) + 1));
+      this.cdr.detectChanges();
+    });
+  }
+
+  /**
+   * Closes every visit of a vet: each invoice is marked as paid and then deleted (it stays in the billing totals),
+   * then the visit is deleted. It keeps the demo data from growing forever.
+   */
+  closeAllVisits(vet: Vet) {
+    if (!window.confirm(`Close all the visits of ${vet.firstName} ${vet.lastName}? Their invoices will be paid and deleted.`)) {
+      return;
+    }
+    this.closingVetId = vet.id;
+    forkJoin({
+      visits: this.visitService.getVisitsByVet(vet.id, false),
+      invoices: this.invoiceService.getInvoicesByVet(vet.id)
+    }).pipe(
+      switchMap(({visits, invoices}) => {
+        const visitIds = new Set(visits.map(v => v.id));
+        const operations = [
+          ...invoices.filter(i => visitIds.has(i.visitId)).map(i =>
+            (i.status === 'paid' ? of(null) : this.invoiceService.pay(i.id))
+              .pipe(concatMap(() => this.invoiceService.delete(i.id)))),
+          ...visits.map(v => this.visitService.deleteVisit(v.id.toString()))
+        ];
+        return operations.length > 0 ? forkJoin(operations) : of([]);
+      }),
+      finalize(() => {
+        this.closingVetId = null;
+        this.selectedVet = null;
+        this.loadUpcomingCounts();
+      })
+    ).subscribe();
   }
 
   deleteVet(vet: Vet) {

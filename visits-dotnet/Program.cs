@@ -1,6 +1,8 @@
 using System.Globalization;
+using Microsoft.AspNetCore.Diagnostics;
 using StackExchange.Redis;
 using VisitsService;
+using VisitsService.Chaos;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -13,11 +15,29 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
 builder.Services.AddSingleton<VisitStore>();
 builder.Services.AddSingleton<VisitEvents>();
 
+// Chaos flags (Chaos page of the app): faults switched on/off at runtime. Disabled when CHAOS_URL is not set.
+builder.Services.AddSingleton<ChaosFlags>();
+builder.Services.AddSingleton<ChaosEffects>();
+builder.Services.AddHostedService<ChaosPoller>();
+builder.Services.AddHostedService<ChaosResources>();
+
 var app = builder.Build();
 
 app.Logger.LogInformation("Visits service starting: redis={Redis} kafka={Kafka} topic={Topic} seed={Seed}",
     redisUrl, builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] ?? "(disabled)",
     builder.Configuration["KAFKA_TOPIC"] ?? "visits.created", builder.Configuration.GetValue("SEED_DATA", true));
+
+// Redis not reachable (real outage or chaos flag visits.redis-down) -> 503 with a ProblemDetails body, not a bare 500.
+// /healthz does not touch Redis, so it is not affected.
+app.UseExceptionHandler(errorApp => errorApp.Run(async ctx =>
+{
+    var redisDown = ctx.Features.Get<IExceptionHandlerFeature>()?.Error is RedisConnectionException or RedisTimeoutException;
+    await Results.Problem(
+        title: redisDown ? "Visits store unavailable" : "Unexpected error",
+        detail: redisDown ? "The visits store (Redis) is not reachable, try again later." : null,
+        statusCode: redisDown ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status500InternalServerError)
+        .ExecuteAsync(ctx);
+}));
 
 // One line per request (start + end with status and duration), correlated with the trace by EDOT
 app.Use(async (ctx, next) =>

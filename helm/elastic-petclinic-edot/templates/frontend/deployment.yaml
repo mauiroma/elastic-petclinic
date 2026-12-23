@@ -26,8 +26,22 @@ spec:
           ports:
             - containerPort: 8080
           env:
+            # Pod identity from the Downward API: Envoy's resource detector reads OTEL_RESOURCE_ATTRIBUTES, and no
+            # operator injects the k8s.* attributes here. $(VAR) is expanded by Kubernetes: keep these first.
+            - name: K8S_NAMESPACE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: K8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: K8S_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
             - name: OTEL_RESOURCE_ATTRIBUTES
-              value: "deployment.environment={{ .Values.environment }}"
+              value: "deployment.environment={{ .Values.environment }},k8s.namespace.name=$(K8S_NAMESPACE_NAME),k8s.pod.name=$(K8S_POD_NAME),k8s.node.name=$(K8S_NODE_NAME),k8s.container.name=envoy"
           volumeMounts:
             - name: envoy-config
               mountPath: /etc/envoy

@@ -46,6 +46,10 @@
           <button *ngIf="upcomingCount.get(vet.id)" class="btn btn-info btn-sm" (click)="toggleVisits(vet)">
             {{ upcomingCount.get(vet.id) }} visit(s) {{ selectedVet?.id === vet.id ? '▲' : '▼' }}
           </button>
+          <button *ngIf="upcomingCount.get(vet.id)" class="btn btn-default btn-sm" [disabled]="closingVetId === vet.id"
+                  (click)="closeAllVisits(vet)">
+            {{ closingVetId === vet.id ? 'Closing...' : 'Close all visits' }}
+          </button>
           <span *ngIf="!upcomingCount.get(vet.id)" class="text-muted">none</span>
         </td>
         <td>

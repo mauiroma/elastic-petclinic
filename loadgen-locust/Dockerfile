@@ -1,7 +1,7 @@
 FROM python:3.13-slim
 RUN pip install --no-cache-dir "locust>=2.32,<3"
 WORKDIR /locust
-COPY locustfile.py .
+COPY locustfile.py browser.py ./
 USER 1000
 EXPOSE 8089
 

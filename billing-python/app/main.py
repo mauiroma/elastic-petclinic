@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI, HTTPException, Response
 
-from . import consumer
+from . import chaos, consumer
 from .store import InvoiceStore
 
 logging.basicConfig(
@@ -26,10 +26,13 @@ stop = threading.Event()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    store.rebuild_summary()  # before the consumer starts, so it cannot race with it
+    chaos.start()
     thread = threading.Thread(target=consumer.run, args=(store, stop), name="kafka-consumer", daemon=True)
     thread.start()
     yield
     stop.set()
+    chaos.stop()
     thread.join(timeout=5)
 
 
@@ -43,23 +46,15 @@ def healthz():
 
 
 @api.get("/invoices")
-def list_invoices(vetId: int | None = None, petId: int | None = None, status: str | None = None):
-    return store.list(vetId, petId, status)
+def list_invoices(vetId: int | None = None, petId: int | None = None, status: str | None = None,
+                  visitId: int | None = None):
+    return store.list(vetId, petId, status, visitId)
 
 
 @api.get("/invoices/summary")
 def summary():
-    """Totals per vet (issued, paid, outstanding)."""
-    per_vet: dict[int, dict] = {}
-    for i in store.list():
-        v = per_vet.setdefault(i["vetId"], {"vetId": i["vetId"], "vetName": i["vetName"], "invoices": 0, "issued": 0.0, "paid": 0.0})
-        v["invoices"] += 1
-        v["issued"] += i["amount"]
-        if i["status"] == "paid":
-            v["paid"] += i["amount"]
-    for v in per_vet.values():
-        v["outstanding"] = round(v["issued"] - v["paid"], 2)
-    return sorted(per_vet.values(), key=lambda v: v["vetId"])
+    """Totals per vet (issued, paid, outstanding), from the aggregates kept in Redis (they include deleted paid invoices)."""
+    return store.summary()
 
 
 @api.get("/invoices/{invoice_id}")
@@ -73,6 +68,8 @@ def get_invoice(invoice_id: int):
 
 @api.post("/invoices/{invoice_id}/pay")
 def pay_invoice(invoice_id: int):
+    if chaos.payment_should_fail():  # chaos flag billing.pay-fail
+        raise HTTPException(500, "payment gateway error (chaos: billing.pay-fail)")
     invoice = store.pay(invoice_id)
     if invoice is None:
         raise HTTPException(404, "invoice not found")

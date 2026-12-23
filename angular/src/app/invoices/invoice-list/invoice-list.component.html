@@ -60,7 +60,8 @@
         <td>{{ i.description }} <small class="text-muted">({{ i.rule }})</small></td>
         <td class="text-right">{{ i.amount | number:'1.2-2' }} {{ i.currency }}</td>
         <td><span class="label" [ngClass]="i.status === 'paid' ? 'label-success' : 'label-warning'">{{ i.status }}</span></td>
-        <td><button *ngIf="i.status !== 'paid'" class="btn btn-default btn-sm" (click)="pay(i)">Mark as paid</button></td>
+        <td><button *ngIf="i.status !== 'paid'" class="btn btn-default btn-sm" (click)="pay(i)">Mark as paid</button>
+          <button *ngIf="i.status === 'paid'" class="btn btn-default btn-sm" (click)="delete(i)">Delete</button></td>
       </tr>
       </tbody>
     </table>

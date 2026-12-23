@@ -6,6 +6,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -15,7 +17,9 @@ import java.io.IOException;
  * Logs every HTTP request (start and end with status and duration). The EDOT Java agent puts
  * trace_id / span_id in the logging MDC, so these lines can be correlated with the traces.
  */
+// Runs before the ChaosFilter (LOWEST_PRECEDENCE - 5): the logged duration includes the injected delay
 @Component
+@Order(Ordered.LOWEST_PRECEDENCE - 10)
 public class RequestLoggingFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(RequestLoggingFilter.class);

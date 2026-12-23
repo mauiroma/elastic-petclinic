@@ -69,6 +69,7 @@ func main() {
 
 	shutdownOtel, logger := setupTelemetry(ctx)
 	slog.SetDefault(logger)
+	startChaos(ctx) // chaos flags (CHAOS_URL), disabled when unset
 
 	brokers := strings.Split(env("KAFKA_BROKERS", "localhost:9092"), ",")
 	topic := env("KAFKA_TOPIC", "visits.created")
@@ -112,6 +113,7 @@ func main() {
 
 	ready.Store(true)
 	slog.Info("waiting for visit events", "topic", topic)
+consume:
 	for {
 		msg, err := reader.FetchMessage(ctx)
 		if err != nil {
@@ -122,7 +124,20 @@ func main() {
 			time.Sleep(2 * time.Second)
 			continue
 		}
-		handle(ctx, tracer, httpClient, restURL, msg)
+		// A failed message (only the chaos flag notification.poison makes it fail) is NOT committed: the same message
+		// is retried every second, which blocks the partition and makes the consumer lag grow. The reader keeps its
+		// group heartbeats in the background, so waiting here does not trigger a rebalance.
+		for {
+			err := handle(ctx, tracer, httpClient, restURL, msg)
+			if err == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				break consume
+			case <-time.After(time.Second):
+			}
+		}
 		if err := reader.CommitMessages(ctx, msg); err != nil {
 			slog.Error("commit failed", "partition", msg.Partition, "offset", msg.Offset, "error", err)
 		}
@@ -135,7 +150,8 @@ func main() {
 	shutdownOtel(sctx)
 }
 
-func handle(parent context.Context, tracer trace.Tracer, client *http.Client, restURL string, msg kafka.Message) {
+// handle processes one event. It returns an error only when the message must be retried (chaos flag notification.poison).
+func handle(parent context.Context, tracer trace.Tracer, client *http.Client, restURL string, msg kafka.Message) error {
 	// Continue the trace started by the visits service
 	ctx := otel.GetTextMapPropagator().Extract(parent, kafkaHeaders(msg.Headers))
 	ctx, span := tracer.Start(ctx, msg.Topic+" process", trace.WithSpanKind(trace.SpanKindConsumer),
@@ -156,9 +172,22 @@ func handle(parent context.Context, tracer trace.Tracer, client *http.Client, re
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "invalid payload")
 		slog.ErrorContext(ctx, "discarding invalid event", "error", err, "value", string(msg.Value))
-		return
+		return nil
 	}
 	span.SetAttributes(attribute.Int("petclinic.visit.id", ev.VisitID))
+
+	// Chaos: notification.poison makes the processing fail (the caller does not commit and retries),
+	// notification.slow delays it. Both happen inside the processing span, so the traces show them.
+	if chaosPoisoned() {
+		err := errors.New("chaos: poison message, processing failed")
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "chaos: poison message")
+		chaosWarn(ctx, flagPoison, "failing every message, the offset is not committed and the message is retried every second")
+		slog.ErrorContext(ctx, "failed to process event, it will be retried", "error", err,
+			"visitId", ev.VisitID, "partition", msg.Partition, "offset", msg.Offset)
+		return err
+	}
+	chaosDelay(ctx)
 
 	petName := lookupName(ctx, client, fmt.Sprintf("%s/petclinic/api/pets/%d", restURL, ev.PetID), "pet", ev.PetID, func(m map[string]any) string {
 		return str(m["name"])
@@ -171,6 +200,7 @@ func handle(parent context.Context, tracer trace.Tracer, client *http.Client, re
 	slog.InfoContext(ctx, fmt.Sprintf("NOTIFICATION to vet %s: a visit for pet %s has been added on %s (%s)",
 		vetName, petName, ev.Date, ev.Description),
 		"visitId", ev.VisitID, "petId", ev.PetID, "petName", petName, "vetId", ev.VetID, "vetName", vetName, "date", ev.Date)
+	return nil
 }
 
 func str(v any) string {

@@ -30,6 +30,10 @@ export class InvoiceListComponent implements OnInit {
     this.invoiceService.pay(invoice.id).subscribe(() => this.reload());
   }
 
+  delete(invoice: Invoice) {
+    this.invoiceService.delete(invoice.id).subscribe(() => this.reload());
+  }
+
   get totalOutstanding(): number {
     return this.summary.reduce((sum, v) => sum + v.outstanding, 0);
   }

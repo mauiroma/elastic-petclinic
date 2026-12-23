@@ -31,6 +31,10 @@ spec:
           ports:
             - containerPort: 9966
           env:
+            {{- if .Values.chaos.enabled }}
+            - name: CHAOS_URL
+              value: "http://chaos"
+            {{- end }}
             {{- if eq .Values.rest.database.type "mysql" }}
             - name: SPRING_PROFILES_ACTIVE
               value: "mysql,spring-data-jpa"
@@ -65,9 +69,10 @@ spec:
             initialDelaySeconds: 120
             periodSeconds: 30
           resources:
+            # Spring Boot + Hibernate + the Elastic Java agent need more than 512Mi at startup (OOMKilled otherwise)
             requests:
-              memory: "256Mi"
-              cpu: "100m"
+              memory: "768Mi"
+              cpu: "250m"
             limits:
-              memory: "512Mi"
-              cpu: "500m"
+              memory: "1280Mi"
+              cpu: "1"

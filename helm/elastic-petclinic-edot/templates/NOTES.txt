@@ -35,6 +35,10 @@ Visits   : .NET service + Redis, events on Kafka topic "{{ .Values.kafka.topic }
 Billing  : Python service, one invoice per visit (Invoices page, API /petclinic/api/invoices)
 {{- if .Values.loadgen.enabled }}
 Traffic  : Locust load generator running ({{ .Values.loadgen.users }} users). Stats: kubectl logs -f deploy/loadgen -n {{ .Values.namespace }}
+{{- if .Values.loadgen.webUi }}
+Locust UI: http://<your-hostname>/locust/ through the frontend proxy (no authentication: protect it in your own proxy)
+           or kubectl port-forward svc/loadgen 8089 -n {{ .Values.namespace }}  ->  http://localhost:8089/locust/
+{{- end }}
 {{- end }}
 
 Notifications (log lines): kubectl logs -f deploy/visit-notification -n {{ .Values.namespace }}

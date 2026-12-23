@@ -1,0 +1,7 @@
+# Same constraints as billing-python: the operator's auto-instrumentation (first on PYTHONPATH) ships its own, older
+# opentelemetry / typing_extensions, so do not let fastapi / anyio float to versions that need newer ones.
+fastapi>=0.115,<0.142
+anyio>=4.4,<4.15
+uvicorn>=0.32
+redis>=5.2
+# no opentelemetry-* here: the API comes from the operator's auto-instrumentation

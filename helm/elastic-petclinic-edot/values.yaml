@@ -1,13 +1,13 @@
 namespace: petclinic
 
-environment: demo
+environment: demo-local
 
 # Frontend: Angular SPA behind Envoy (routing, proxying, tracing).
 # Pod = envoy container + static-only nginx container.
 frontend:
   image:                                    # static-only Angular image (see angular/Dockerfile)
     repository: mauiroma/elastic-petclinic-angular-envoy
-    tag: v3
+    tag: v7
   envoy:
     image: envoyproxy/envoy:v1.39.6
   service:
@@ -21,7 +21,7 @@ rest:
     type: h2                                  # h2 (in-memory, default) | mysql
   image:
     repository: mauiroma/elastic-petclinic-rest-spring
-    tag: v2
+    tag: v5
 
 # MySQL, used only when rest.database.type=mysql. No image rebuild needed: the REST image
 # already ships the MySQL driver and profile.
@@ -38,7 +38,7 @@ visits:
   seedData: true                               # load a few demo visits when Redis is empty
   image:
     repository: mauiroma/elastic-petclinic-visits-dotnet
-    tag: v2
+    tag: v5
 
 redis:
   image: redis:7-alpine
@@ -49,25 +49,35 @@ kafka:
   image: apache/kafka:3.9.1
   topic: visits.created
   storage: 2Gi                                 # PVC for the log directory
+  retentionHours: 2                            # messages older than this are deleted, consumed or not (also capped at 256 MiB)
 
 # Go service: reads the events and "notifies" the veterinarian (for now: a log line)
 notification:
   image:
     repository: mauiroma/elastic-petclinic-visit-notification-go
-    tag: v2
+    tag: v5
 
 # Locust load generator: synthetic traffic through the frontend (Envoy), so traces/logs/service map are always populated
 loadgen:
   enabled: true
   users: 3                                     # simultaneous virtual users
+  closeAllInterval: 600                        # seconds between two sweeps that pay + delete every invoice and delete every visit (0 = never)
   errorWeight: 1                               # weight of the on-purpose 500 task (0 = never)
-  webUi: false                                 # true = Locust UI on port 8089 (kubectl port-forward deploy/loadgen 8089 -n petclinic)
+  webUi: true                                  # Locust UI on port 8089 (kubectl port-forward svc/loadgen 8089 -n petclinic); false = headless
   image:
     repository: mauiroma/elastic-petclinic-loadgen-locust
-    tag: v2
+    tag: v8
 
 # Python service: invoices for the visits (consumes the Kafka events, stores in Redis, REST API under /petclinic/api/invoices)
 billing:
   image:
     repository: mauiroma/elastic-petclinic-billing-python
-    tag: v3
+    tag: v8
+
+# Chaos: feature flags to switch failures on/off from the "Chaos" page of the app (latency, errors, Redis/Kafka problems,
+# CPU, memory, ...). Every service polls the chaos service (CHAOS_URL); with enabled=false nothing is injected.
+chaos:
+  enabled: true
+  image:
+    repository: mauiroma/elastic-petclinic-chaos-python
+    tag: v1

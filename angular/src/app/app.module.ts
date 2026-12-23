@@ -21,7 +21,7 @@
  */
 
 import {BrowserModule} from '@angular/platform-browser';
-import {NgModule} from '@angular/core';
+import {inject, NgModule, provideAppInitializer} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {HttpClientModule} from '@angular/common/http';
 import {AppComponent} from './app.component';
@@ -32,6 +32,8 @@ import {VisitsModule} from './visits/visits.module';
 import {PetTypesModule} from './pettypes/pettypes.module';
 import {VetsModule} from './vets/vets.module';
 import {InvoicesModule} from './invoices/invoices.module';
+import {ChaosModule} from './chaos/chaos.module';
+import {ChaosEffectsService} from './chaos/chaos-effects.service';
 import {PartsModule} from './parts/parts.module';
 import {SpecialtiesModule} from './specialties/specialties.module';
 import {ErrorsModule} from './errors/errors.module';
@@ -53,6 +55,7 @@ import {BrowserAnimationsModule} from '@angular/platform-browser/animations';
     PetTypesModule,
     VetsModule,
     InvoicesModule,
+    ChaosModule,
     SpecialtiesModule,
     ErrorsModule,
     PartsModule,
@@ -61,6 +64,8 @@ import {BrowserAnimationsModule} from '@angular/platform-browser/animations';
   ],
   providers: [
     HttpErrorHandler,
+    // polls the chaos flags and applies the 2 browser flags (frontend.js-error, frontend.slow-load)
+    provideAppInitializer(() => inject(ChaosEffectsService).start()),
   ],
   bootstrap: [AppComponent]
 })

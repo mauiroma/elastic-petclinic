@@ -31,6 +31,10 @@ spec:
           ports:
             - containerPort: 8080
           env:
+            {{- if .Values.chaos.enabled }}
+            - name: CHAOS_URL
+              value: "http://chaos"
+            {{- end }}
             - name: REDIS_URL
               value: "redis:6379"
             - name: KAFKA_BROKERS
