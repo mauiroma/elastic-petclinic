@@ -1,6 +1,6 @@
 # elastic-petclinic
 
-Demo of **EDOT (Elastic Distribution of OpenTelemetry)** on Kubernetes: a polyglot PetClinic (Angular, Spring Boot, .NET, Go, Python, Redis, Kafka), fully instrumented and visible in Elastic Observability (traces, logs, service map, browser RUM).
+A demo of a **microservices application** (the PetClinic, in Angular, Java, .NET, Go and Python, with Redis and Kafka) running on Kubernetes and instrumented with **EDOT (Elastic Distribution of OpenTelemetry)**, to explore traces, logs, service map and browser RUM in **Elastic Observability**.
 
 > Unofficial demo: it is not an Elastic product. It is derived from the [spring-petclinic-rest](https://github.com/spring-petclinic/spring-petclinic-rest) and [spring-petclinic-angular](https://github.com/spring-petclinic/spring-petclinic-angular) projects (Apache License 2.0) and adds an Envoy frontend proxy, a visits microservice in .NET with Redis, Kafka, a Go notification service, a Python billing service, a Chaos page with feature flags to break things on purpose, a Locust load generator, a MySQL option, EDOT instrumentation and a Helm chart. See [Credits](#credits).
 
